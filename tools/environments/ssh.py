@@ -91,14 +91,6 @@ def _open_control_dir() -> tuple[Path, bool]:
 _MSYS_UNAME_PREFIXES = ("MINGW", "MSYS", "CYGWIN")
 
 
-def _windows_native_tar_enabled() -> bool:
-    """Whether bulk uploads to a Windows (MSYS/Git Bash) remote may switch to the native Windows tar.
-    Auto by default: the switch only happens when the remote reports MSYS, so Linux and macOS remotes
-    run exactly the same command as before. ``HERMES_SSH_WINDOWS_NATIVE_TAR=0`` (or false/off/no)
-    keeps MSYS tar everywhere."""
-    return os.environ.get("HERMES_SSH_WINDOWS_NATIVE_TAR", "").strip().lower() not in ("0", "false", "no", "off")
-
-
 class SSHEnvironment(BaseEnvironment):
     """Run commands on a remote machine over SSH.
 
@@ -220,16 +212,13 @@ class SSHEnvironment(BaseEnvironment):
 
     def _detect_remote_home(self) -> str:
         """Detect the remote user's home directory. The same round trip reports ``uname -s`` so a
-        Windows (MSYS/Git Bash) remote is recognised without an extra SSH call; with the native-tar
-        switch off the probe is the plain ``echo $HOME`` it always was."""
-        probe_os = _windows_native_tar_enabled()
+        Windows (MSYS/Git Bash) remote is recognised without an extra SSH call."""
         with contextlib.suppress(Exception):
-            result = self._run_ssh("echo $HOME; uname -s 2>/dev/null || :" if probe_os else "echo $HOME",
-                                   timeout=10)
-            lines = result.stdout.splitlines() if probe_os else [result.stdout]
+            result = self._run_ssh("echo $HOME; uname -s 2>/dev/null || :", timeout=10)
+            lines = result.stdout.splitlines()
             home = lines[0].strip() if lines else ""
             if result.returncode == 0 and home:
-                if probe_os and len(lines) > 1:
+                if len(lines) > 1:
                     self._remote_msys = lines[1].strip().upper().startswith(_MSYS_UNAME_PREFIXES)
                     if self._remote_msys:
                         logger.info("SSH: %s runs MSYS (Git Bash); bulk uploads extract with the native "
@@ -261,17 +250,18 @@ class SSHEnvironment(BaseEnvironment):
 
     def _remote_extract_command(self, base: str) -> str:
         """Remote side of the bulk-upload tar pipe."""
-        if _windows_native_tar_enabled() and self._remote_is_msys():
-            # MSYS programs (Git Bash tar, cat, dd) intermittently fail reading a Win32-OpenSSH stdin
-            # pipe ("Cannot read: Bad address") and are then left spinning a CPU core after the
-            # connection is gone; the native bsdtar reads the pipe reliably and exits when it closes.
-            # Sync-back is unaffected: MSYS tar writing to stdout streams correctly.
-            # --no-overwrite-dir guards POSIX home modes and has no Windows meaning.
-            return (f'"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf - '
-                    f'-C "$(cygpath -w {shlex.quote(base)})"')
         # --no-overwrite-dir keeps tar from stamping the staging dir's mode onto
         # existing dirs (e.g. /home/<user>); a umask-002 0775 home breaks sshd StrictModes.
-        return f"tar xf - --no-overwrite-dir -C {shlex.quote(base)}"
+        posix = f"tar xf - --no-overwrite-dir -C {shlex.quote(base)}"
+        if not self._remote_is_msys():
+            return posix
+        # MSYS programs (Git Bash tar, cat, dd) intermittently fail reading a Win32-OpenSSH stdin
+        # pipe ("Cannot read: Bad address") and are then left spinning a CPU core after the
+        # connection is gone; the built-in Windows bsdtar reads the pipe reliably and exits when it
+        # closes. Hosts without it (pre-1803 Windows) keep the MSYS tar. Sync-back is unaffected:
+        # MSYS tar writing to stdout streams correctly. --no-overwrite-dir has no Windows meaning.
+        return (f't="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"; if [ -x "$t" ]; then '
+                f'"$t" -xf - -C "$(cygpath -w {shlex.quote(base)})"; else {posix}; fi')
 
     def _ssh_bulk_upload(self, files: list[tuple[str, str]]) -> None:
         """Upload many files in one tar-over-SSH stream: local ``tar c`` piped through one SSH
