@@ -749,6 +749,12 @@ byte for byte.
   the request already has the new prompt and does not rebuild again.
 - **Without the command** nothing changes: sessions keep replaying their
   stored prompt as before.
+- **Identity files, opt-in:** set `agent.identity_prompt_refresh: true` to
+  rebuild a continuing session once when `SOUL.md`, `memories/MEMORY.md` or
+  `memories/USER.md` change on disk. That uses the same one-time rebuild as
+  `refresh-prompts` (history and the tool list stay). The default is off, so a
+  profile that never sets the key keeps the stored prompt until `/new` or
+  `refresh-prompts`.
 
 ### Repair Stranded Gateway Sessions
 
