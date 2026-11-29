@@ -17,7 +17,7 @@ def _config(value):
 
 
 def test_unset_config_keeps_the_ten_second_default(monkeypatch):
-    monkeypatch.setattr("hermes_cli.config.load_config_readonly", lambda: {})
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", dict)
     assert _initialize_timeout() == 10.0
 
 
