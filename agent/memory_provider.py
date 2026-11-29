@@ -150,8 +150,8 @@ class MemoryProvider(ABC):
         return ""
 
     def prefetch_candidates(
-        self, feed: Dict[str, Any], *, session_id: str = "",
-    ) -> Dict[str, Any]:
+        self, feed: dict[str, Any], *, session_id: str = "",
+    ) -> dict[str, Any]:
         """Opt-in struct_feed_v1 candidates with bank-qualified ids and provenance.
 
         Version 1 providers return text, tags, dates, scores and per-call errors,
