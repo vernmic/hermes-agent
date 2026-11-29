@@ -1170,14 +1170,46 @@ def _route_named_profile_dashboard(
         os.execvpe(sys.executable, reexec_argv, env)
 
 
+def _dashboard_serve_built() -> bool:
+    """True when ``dashboard.serve_built`` is boolean true in the merged config.
+
+    Anything else (missing, false, a string) stays off. ``load_config`` merges
+    ``DEFAULT_CONFIG``, so an absent user key is false.
+    """
+    from hermes_cli.config import load_config
+
+    section = load_config().get("dashboard")
+    if not isinstance(section, dict):
+        return False
+    return section.get("serve_built") is True
+
+
+def _honor_dashboard_serve_built(args, headless_backend: bool) -> None:
+    """Apply ``dashboard.serve_built`` as ``--skip-build`` when the CLI did not.
+
+    Default off. Headless ``serve`` never builds the SPA. A caller-managed
+    ``HERMES_WEB_DIST`` keeps its own validation path. An explicit
+    ``--skip-build`` is left alone.
+    """
+    if headless_backend or getattr(args, "skip_build", False):
+        return
+    if "HERMES_WEB_DIST" in os.environ:
+        return
+    if _dashboard_serve_built():
+        args.skip_build = True
+
+
 def _resolve_dashboard_web_dist(args, _headless_backend: bool) -> None:
     """Build or validate the web UI dist before the server imports.
 
     ``serve`` sets HERMES_SERVE_HEADLESS so mount_spa() stays off. Otherwise build
-    unless HERMES_WEB_DIST / --skip-build promise a dist — then verify index.html
-    (else the server serves 404s). --skip-build on the default location gets ONE
-    recovery build; a caller-managed HERMES_WEB_DIST can't be populated.
+    unless HERMES_WEB_DIST / --skip-build / ``dashboard.serve_built`` promise a
+    dist — then verify index.html (else the server serves 404s). --skip-build on
+    the default location gets ONE recovery build; a caller-managed HERMES_WEB_DIST
+    can't be populated. ``dashboard.serve_built`` (default false) is the config
+    form of --skip-build for a supervisor that restarts ``hermes dashboard`` as-is.
     """
+    _honor_dashboard_serve_built(args, _headless_backend)
     from hermes_cli.main import PROJECT_ROOT
     from hermes_cli.main_web_build import _build_web_ui
     skip_build = getattr(args, "skip_build", False)

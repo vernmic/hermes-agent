@@ -3453,6 +3453,7 @@ Configuration for the [web dashboard](./features/web-dashboard.md) — visual th
 ```yaml
 dashboard:
   theme: "default"            # "default" | "midnight" | "ember" | "mono" | "cyberpunk" | "rose"
+  serve_built: false          # Crash restart serves the existing web dist instead of rebuilding
   show_token_analytics: false # Re-enable the (local-estimate-only) token/cost analytics surfaces
   public_url: ""              # Full public authority for OAuth redirect_uri (env: HERMES_DASHBOARD_PUBLIC_URL)
   trusted_proxies: []         # Proxy IPs/CIDRs allowed to supply X-Forwarded-* headers
@@ -3477,6 +3478,7 @@ dashboard:
 ```
 
 - `theme` — dashboard visual theme.
+- `serve_built` (default `false`) — `hermes dashboard` rebuilds the web UI on every start. Set `true` so a process supervisor that restarts it after a crash serves the already-built UI, the same as `--skip-build`. When that UI is missing, startup still runs the one recovery build `--skip-build` already performs. `hermes serve` ignores this key.
 - `show_token_analytics` — off by default. The Analytics page and token/cost figures are a **local lower-bound estimate** (they exclude auxiliary calls, retries, fallbacks, and cache writes), so they can read far below the provider bill. Set `true` only if you understand they're not billing.
 - `public_url` — when set, this is the complete authority (scheme + host + optional path prefix) the OAuth `redirect_uri` is built from. Set it for deploys behind reverse proxies that don't reliably forward `X-Forwarded-*` headers. Leave empty to use proxy-header reconstruction.
 - `trusted_proxies` — IP addresses or bounded CIDR networks allowed to supply `X-Forwarded-Proto` and `X-Forwarded-For`. Loopback remains trusted automatically. Configure this when the TLS reverse proxy connects from another container or host. Prefer the proxy's exact IP; use a small dedicated network only when its address is dynamic. Wildcards and `/0` networks are rejected. The gateway's [Webapp](#webapp) listener reads the same list.
