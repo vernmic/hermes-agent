@@ -1062,6 +1062,106 @@ def _previous_user_message_text(conversation_history: Optional[list[Any]]) -> st
     return ""
 
 
+def _structured_recall_enabled() -> bool:
+    """True only when this profile set ``memory.structured_recall`` to true."""
+    try:
+        from hermes_cli.config import load_config
+
+        memory = load_config().get("memory") or {}
+    except Exception:  # health: allow BLE001 -- a bad config file stays on legacy recall
+        return False
+    return isinstance(memory, dict) and memory.get("structured_recall") is True
+
+
+def _notify_memory_turn_start(
+    agent: Any,
+    original_user_message: Any,
+    turn_author: Optional[dict[str, Any]] = None,
+    previous_message: str = "",
+) -> None:
+    """Notify memory providers once before structured recall.
+
+    Same ``on_turn_start`` arguments as ``_memory_turn_start_and_prefetch``.
+    The legacy lambda is not called on this path, so the tick happens once.
+    """
+    if not agent._memory_manager:
+        return
+    _query = _memory_query_text(original_user_message)
+    _author = turn_author if isinstance(turn_author, dict) else {}
+    with suppress(Exception):
+        agent._memory_manager.on_turn_start(
+            agent._user_turn_count,
+            _query,
+            model=getattr(agent, "model", "") or "",
+            author_id=_author.get("id") or None,
+            author_name=_author.get("name") or None,
+            author_is_bot=bool(_author.get("is_bot")),
+            previous_message=previous_message or "",
+        )
+
+
+def _structured_recall_and_context(
+    agent, messages, original_user_message, turn_author, previous_user_message, turn_id,
+):
+    """Run ``pre_memory_recall`` and return ``(prefetch text, ephemeral context)``.
+
+    Ephemeral context merges into the current user message, never the system
+    prompt. No plan, or a plan that does not apply, keeps the legacy prefetch.
+    ``notify_turn`` fires ``on_turn_start`` once on the apply path only.
+    """
+    from agent.turn_selection import select_turn_context
+
+    typed = _memory_query_text(original_user_message)
+    return select_turn_context(
+        agent,
+        messages,
+        typed,
+        lambda: _memory_turn_start_and_prefetch(
+            agent, original_user_message, turn_author, previous_user_message,
+        ),
+        notify_turn=lambda: _notify_memory_turn_start(
+            agent,
+            original_user_message,
+            turn_author,
+            previous_message=previous_user_message,
+        ),
+        turn_id=turn_id,
+    )
+
+
+def _recall_for_turn(
+    agent,
+    messages,
+    original_user_message,
+    turn_author,
+    previous_user_message,
+    plugin_block_message: str,
+    plugin_user_context: str,
+    turn_id: str,
+) -> tuple[str, str]:
+    """Legacy prefetch unless ``memory.structured_recall`` is on.
+
+    A vetoed turn skips both. The default branch is the stock prefetch call.
+    """
+    if plugin_block_message or not _structured_recall_enabled():
+        cache = (
+            ""
+            if plugin_block_message
+            else _memory_turn_start_and_prefetch(
+                agent, original_user_message, turn_author, previous_user_message,
+            )
+        )
+        return cache, plugin_user_context
+    cache, selection_context = _structured_recall_and_context(
+        agent, messages, original_user_message, turn_author, previous_user_message, turn_id,
+    )
+    if selection_context:
+        plugin_user_context = "\n\n".join(
+            part for part in (plugin_user_context, selection_context) if part
+        )
+    return cache, plugin_user_context
+
+
 def _memory_turn_start_and_prefetch(
     agent: Any, original_user_message: Any, turn_author: Optional[dict[str, Any]], previous_message: str,
 ) -> str:
@@ -1387,8 +1487,12 @@ def build_turn_context(
 
     _bind_interrupt_scope(agent, ra)
     # A vetoed prompt never leaves the host: no external-memory prefetch, no titling call.
-    ext_prefetch_cache = "" if plugin_block_message else _memory_turn_start_and_prefetch(
-        agent, original_user_message, turn_author, previous_user_message)
+    # memory.structured_recall false keeps that prefetch call. True runs the
+    # pre_memory_recall selector; its context joins the current user message only.
+    ext_prefetch_cache, plugin_user_context = _recall_for_turn(
+        agent, messages, original_user_message, turn_author, previous_user_message,
+        plugin_block_message, plugin_user_context, turn_id,
+    )
 
     # Title the session now: titling depends only on the user's ask (before any injected
     # context lands on list content), so it runs concurrently with the turn. Daemon thread,

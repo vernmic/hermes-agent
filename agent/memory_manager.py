@@ -292,6 +292,18 @@ class MemoryManager:
         and ``on_pre_compress`` (the checkpoint) are not gated."""
         return self._agent_context == "subagent"
 
+    def turn_recall_allowed(self) -> bool:
+        """Whether this turn may run memory recall (structured or legacy).
+
+        ``agent.turn_selection`` asks before the selector hook or any provider, so a
+        fork and a caller that is not the profile ``initialize_all`` bound are refused
+        first. Same contract ``prefetch_all`` enforces for the legacy query.
+        """
+        return (
+            not self._fork_turn_hooks_suppressed()
+            and self._owner_allows("turn_recall")
+        )
+
     def _tool_call_keywords(self, provider: MemoryProvider) -> Optional[frozenset[str]]:
         """The keywords ``provider.handle_tool_call`` declares; None when it takes any (``**kwargs``, or
         a signature that can't be read). Worked out once per provider, not on every tool call."""
@@ -396,6 +408,57 @@ class MemoryManager:
             "prefetch failed (non-fatal)", lambda p: self._prefetch_provider(p, clean_query, session_id=session_id),
         )
         return "\n\n".join(p for p in parts if p and p.strip())
+
+    def prefetch_structured(
+        self, feed, *, session_id: str = "", deadline=None, timeout=None,
+    ) -> list:
+        """One turn's structured batches. Failures are values, never exceptions.
+
+        A fork or a foreign caller returns ``[]`` before any provider. The query is
+        scaffolding-stripped and scrubbed the same way ``prefetch_all`` scrubs its
+        query, so a feed ``prefetch_all`` would skip never reaches a provider.
+        ``builtin`` is not on this path.
+        """
+        if not self.turn_recall_allowed():
+            return []
+        clean_feed = self._clean_structured_feed(feed)
+        if clean_feed is None:
+            return []
+        from agent.memory_structured import prefetch_batch
+
+        batches = []
+        for provider in self.providers:
+            if provider.name == "builtin":
+                continue
+            try:
+                batches.append(prefetch_batch(
+                    self, provider, dict(clean_feed), session_id=session_id,
+                    deadline=deadline, timeout=timeout,
+                ))
+            except Exception as exc:  # health: allow BLE001 -- one provider must not abort the turn
+                logger.debug(
+                    "Memory provider '%s' structured prefetch failed: %s",
+                    provider.name, exc,
+                )
+        return batches
+
+    def _clean_structured_feed(self, feed) -> Optional[dict]:
+        """A copy of ``feed`` safe to hand over, or None when recall must not run."""
+        if not isinstance(feed, dict):
+            return None
+        query = feed.get("query", "")
+        if not isinstance(query, str):
+            return None
+        stripped = self._strip_skill_scaffolding(query)
+        if not stripped:
+            return None
+        clean = dict(feed)
+        clean["query"] = stripped
+        try:
+            redacted = _redact_for_provider(clean)
+        except (TypeError, ValueError):
+            return None
+        return redacted if isinstance(redacted, dict) else None
 
     def _prefetch_provider(self, provider: MemoryProvider, query: str, *, session_id: str = "") -> str:
         """Run one provider's prefetch; external providers are bounded by a timeout. A stuck external
