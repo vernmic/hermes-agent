@@ -941,7 +941,39 @@ skills:
   write_approval: false   # false = write freely (default) | true = stage every write for review
 ```
 
-When on, skill writes are staged under `~/.hermes/pending/skills/` and reviewed with `/skills pending`, `/skills diff <id>`, `/skills approve <id>`, `/skills reject <id>` — from the CLI or any messaging platform. Toggle at runtime with `/skills approval on|off`. Memory has the same gate (`memory.write_approval`, below). Neither gate covers direct edits by the generic file tools or the terminal. Full walkthrough: [Gating agent skill writes](./features/skills.md#gating-agent-skill-writes-skillswrite_approval).
+When on, skill writes are staged under `~/.hermes/pending/skills/` and reviewed with `/skills pending`, `/skills diff <id>`, `/skills approve <id>`, `/skills reject <id>` - from the CLI or any messaging platform. Toggle at runtime with `/skills approval on|off`. Memory has the same gate (`memory.write_approval`, below). Neither gate covers direct edits by the generic file tools or the terminal. Full walkthrough: [Gating agent skill writes](./features/skills.md#gating-agent-skill-writes-skillswrite_approval).
+
+### Unattended write policy for skill writes
+
+A plugin can judge the agent's skill writes before they land. When a plugin registers the
+`pre_skill_write` hook, every `skill_manage` mutation is handed to it as one proposal (the
+action, the target skill, the write's fields, `session_id`, and any caller-supplied
+`evidence`); the first non-allow decision blocks the write before it is staged or locked.
+The hook is fired from `tools/skill_write_policy.py`. `skills.unattended_write_policy_required`
+makes such a decision mandatory for unattended actors (the background review fork and the
+curator) even when no plugin is loaded:
+
+```yaml
+skills:
+  unattended_write_policy_required: false   # default: false
+```
+
+With the key `true` and no `pre_skill_write` plugin registered, unattended skill writes are
+refused (fail-closed) instead of landing unreviewed; a foreground user turn is unaffected.
+Do not turn it on unless a policy plugin is installed in the same deployment.
+
+When a refused unattended write deserves a human look, the optional fallback review queue
+files it for review. Off by default; dry-run stays on until you have watched it:
+
+```yaml
+fallback_review:
+  enabled: false    # default: false - capture refused proposals for review
+  dry_run: true     # default: true - record the proposal without creating kanban cards
+```
+
+`fallback_review.enabled: true` records a refused unattended proposal in a temporary outbox
+(and, when the queue is not dry-run, files a review card); the operator drains it on their
+own schedule. It never authorizes a write.
 
 ## Memory Configuration
 

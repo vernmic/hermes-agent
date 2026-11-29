@@ -762,9 +762,32 @@ def _record_success(action, name, result, *, file_path, absorbed_into, task_id,
         _evidence = ({"absorbed_into": absorbed_into, "archived": bool(result.get("_archived"))}
                      if action == "delete" else {})
         _evidence.update({k: v for k, v in (("session_id", session_id), ("file_path", file_path)) if v})
-        _ledger.record_mutation(
+        # additive `gate` sub-object: the disposition is a durable property of the landed
+        # write. Absent any gate, an unattended write is recorded as gate_bypassed.
+        with suppress(Exception):
+            from tools.skill_provenance import is_unattended_review
+            from tools.skill_review_trigger import gate_evidence_for_write
+            _unattended = is_unattended_review() or _ledger.derive_actor() == "curator"
+            _gate_ev = gate_evidence_for_write(unattended=_unattended, session_id=session_id)
+            if _gate_ev is not None:
+                _evidence["gate"] = _gate_ev
+        _entry_id = _ledger.record_mutation(
             action, name, before=ledger_before if ledger_before is not None else [],
             after_root=_post["path"] if _post else None, evidence=_evidence)
+        # Downstream ledger consumer runs AFTER the append, by the returned entry id.
+        if _entry_id:
+            with suppress(Exception):
+                from tools.skill_review_trigger import on_landed_mutation_by_id
+                on_landed_mutation_by_id(_entry_id)
+        else:
+            # Missing-ledger fallback: record_mutation returned None (ledger unavailable).
+            # When the review trigger is armed and the actor is unattended/curator, the
+            # recommendation is preserved through the TEMP outbox so a ledger outage never
+            # silently drops an unattended write from review. Inert when the trigger is off.
+            from tools.skill_review_events import on_missing_ledger
+            on_missing_ledger(action, name, before=ledger_before,
+                              after_root=_post["path"] if _post else None,
+                              session_id=session_id)
     with suppress(Exception):
         from agent.prompt_builder import clear_skills_system_prompt_cache
         clear_skills_system_prompt_cache(clear_snapshot=True)
@@ -792,12 +815,24 @@ def skill_manage(
     action: str, name: str, content: str | None = None, category: str | None = None, file_path: str | None = None,
     file_content: str | None = None, old_string: str | None = None, new_string: str | None = None,
     replace_all: bool = False, absorbed_into: str | None = None, task_id: str | None = None,
-    session_id: str | None = None, operations=None) -> str:
+    session_id: str | None = None, operations=None, evidence=None) -> str:
     """Dispatch to the action handler -> JSON string. ``operations`` (atomic batch shape,
-    see _skill_manage_batch) overrides the flat fields."""
+    see _skill_manage_batch) overrides the flat fields. ``evidence`` is the caller's
+    structured write evidence (lesson/dimension/check/marks); it rides in the
+    pre_skill_write policy payload only and is never part of the model schema."""
     if operations is not None:
-        return _skill_manage_batch(
-            operations, default_name=name or None, task_id=task_id, session_id=session_id)
+        # ONE pre_skill_write decision for the whole operations[] batch (an external gate
+        # reads proposal["operations"]); the per-op replays inside run under the same
+        # checked scope, so no operation is judged twice.
+        from tools import skill_write_policy as _swp_batch
+        with _swp_batch.governed_scope({"operations": operations, "evidence": evidence},
+                                       session_id=session_id) as _batch_decision:
+            if not _batch_decision.get("allowed", True):
+                return tool_error(_batch_decision.get("reason", "Skill policy refused"),
+                                  success=False)
+            return _skill_manage_batch(
+                operations, default_name=name or None, task_id=task_id, session_id=session_id,
+                evidence=evidence)
     if (preflight := _background_review_preflight(action, name)) is not None:
         return json.dumps(preflight, ensure_ascii=False)
     # Approval gate: skills are too large to review inline, so they always stage regardless
@@ -805,6 +840,27 @@ def skill_manage(
     args = dict(content=content, category=category, file_path=file_path, file_content=file_content,
                 old_string=old_string, new_string=new_string, replace_all=replace_all,
                 absorbed_into=absorbed_into)
+    # Pre-mutation skill policy (an external pre_skill_write gate, e.g. Jev): one decision
+    # over the exact payload, before approval staging and before the mutation lock, so a
+    # refusal stages and writes nothing. Stock installs (no callback registered and
+    # skills.unattended_write_policy_required off) never consult it. An unknown action is
+    # rejected below and never reaches a hook.
+    from tools import skill_write_policy as _swp
+    _policy_payload = {"action": action, "name": name, **args, "task_id": task_id,
+                       "session_id": session_id, "evidence": evidence}
+    if action in _ACTION_HANDLERS:
+        with _swp.governed_scope(_policy_payload, session_id=session_id) as _policy_decision:
+            if not _policy_decision.get("allowed", True):
+                return tool_error(_policy_decision.get("reason", "Skill policy refused"),
+                                  success=False)
+            return _skill_manage_apply(action, name, args=args, task_id=task_id,
+                                       session_id=session_id)
+    return _skill_manage_apply(action, name, args=args, task_id=task_id, session_id=session_id)
+
+
+def _skill_manage_apply(action, name, *, args, task_id, session_id) -> str:
+    """Post-policy path: approval staging, shape/name validation, the mutation lock,
+    handler dispatch, and the success bookkeeping. The body is the pre-policy body."""
     if (gate_result := _apply_skill_write_gate(action, name, **args)) is not None:
         return gate_result
     if (shape_err := _op_shape_error(action, args)) is not None:
@@ -835,7 +891,8 @@ def skill_manage(
             return result  # tool_error JSON for argument-shape problems (patch)
         if result.get("success"):
             _record_success(
-                action, name, result, file_path=file_path, absorbed_into=absorbed_into,
+                action, name, result, file_path=args.get("file_path"),
+                absorbed_into=args.get("absorbed_into"),
                 task_id=task_id, session_id=session_id, ledger_before=_ledger_before)
     return json.dumps(result, ensure_ascii=False)
 

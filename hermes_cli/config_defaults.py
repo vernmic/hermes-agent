@@ -1427,6 +1427,10 @@ DEFAULT_CONFIG = {
         # review fork. true = ALWAYS stage (SKILL.md too large for an inline prompt): /skills
         # pending, /skills diff <id>, /skills approve|reject <id>.
         "write_approval": False,
+        # Unattended write policy: when true, unattended/curator skill writes need a
+        # pre_skill_write plugin decision; with no such hook loaded they fail closed
+        # instead of landing unreviewed. Foreground user turns are unaffected.
+        "unattended_write_policy_required": False,
         # Audit ledger: every skill mutation appends to ~/.hermes/skills/.curator_ledger.jsonl with
         # before/after hashes (blobs under ~/.hermes/.curator_backups/blobs/); powers `hermes
         # curator ledger` / `rollback <entry-id>`. Never a gate — failures can't block.
@@ -1436,6 +1440,13 @@ DEFAULT_CONFIG = {
         # through the unchanged-file dedup and, if still over, drops the oldest entries (0 = keep
         # the ledger append-only forever, the previous behaviour).
         "ledger_max_bytes": 5 * 1024 * 1024,
+    },
+
+    # Fallback review queue for skill writes a policy did not accept. Inert unless
+    # enabled, and dry_run stays on so enabling the queue does not create kanban cards.
+    "fallback_review": {
+        "enabled": False,
+        "dry_run": True,
     },
 
     # Curator — background maintenance of AGENT-CREATED skills (never hub-installed): marks
