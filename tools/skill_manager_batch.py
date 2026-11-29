@@ -217,12 +217,14 @@ _ADVISORY_KEYS = ("lint_warnings", "lint_hint")
 
 
 def _skill_manage_batch(operations, default_name: str | None = None, task_id: str | None = None,
-                        session_id: str | None = None) -> str:
+                        session_id: str | None = None, evidence=None) -> str:
     """Apply operations atomically: every touched skill is snapshotted first and any
     failure rolls ALL of them back (batch-created skills are removed). ``delete`` is
     only legal as the SOLE op (its recoverable-archive path doesn't compose with
     rollback) and routes to the single-op handler. ``default_name`` is the legacy
-    top-level ``name`` fallback (staged replay)."""
+    top-level ``name`` fallback (staged replay). ``evidence`` is the caller's structured
+    write evidence; the ONE pre_skill_write decision over ``operations[]`` was already
+    taken by ``skill_manage`` (its checked scope covers these per-op replays)."""
     from tools import skill_manager_tool as _smt
     from tools.registry import tool_error
     if not isinstance(operations, list) or not operations:

@@ -1859,6 +1859,7 @@ Every name in `hermes_cli.plugins.VALID_HOOKS` has at least one core fire site. 
 | `on_session_delete` | `session_retention.py` `emit_session_deleted` |
 | `on_session_open` | `gateway/session_open.py` `_Open._deliver` |
 | `on_skill_lifecycle` | `tools/skill_usage.py` `_emit_skill_lifecycle` |
+| `pre_skill_write` | `tools/skill_write_policy.py` `evaluate`, called from `tools/skill_manager_tool.py` `skill_manage` (one decision per flat write, one per `operations[]` batch; only consulted when a callback is registered or `skills.unattended_write_policy_required` applies) |
 | `subagent_start` | `tools/delegate_tool.py` `_build_child_agent` |
 | `subagent_stop` | `tools/delegate_tool_results.py` `_fire_subagent_stop_hooks` |
 | `pre_gateway_dispatch` | `gateway/run_inbound_hooks.py` `GatewayInboundHooksMixin._hm_pre_gateway_dispatch_hook`; webhook and relay ingress: `gateway/platforms/webhook_ingress.py` `_admit_once` |

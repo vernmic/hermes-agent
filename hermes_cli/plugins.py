@@ -139,7 +139,13 @@ VALID_HOOKS: set[str] = {
     # on_session_open: local session created/opened, before its first turn. Kwargs: session_id, platform, reason.
     "on_session_open",
     # on_skill_lifecycle: successful skill lifecycle facts (local skill name visible to plugins).
-    "on_skill_lifecycle", "subagent_start", "subagent_stop",
+    "on_skill_lifecycle",
+    # pre_skill_write: before a skill_manage mutation when a plugin registered the hook or
+    # skills.unattended_write_policy_required is set. Fired by tools/skill_write_policy.py
+    # evaluate() with proposal (one op, or operations[] for a batch) and session_id.
+    # First non-allow decision blocks the write. No callback and the key unset: stock write.
+    "pre_skill_write",
+    "subagent_start", "subagent_stop",
     # pre_gateway_dispatch: once per incoming MessageEvent, after the internal-event guard, BEFORE
     # auth/pairing and dispatch. Kwargs: event, gateway, session_store. Return {"action": "skip",
     # "reason"} -> drop; {"action": "rewrite", "text"} -> replace event.text; "allow"/None -> normal.
