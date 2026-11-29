@@ -274,14 +274,11 @@ DEFAULT_CONFIG = {
         # `reasoning_echo: true` on a `model:` or `fallback_providers:` entry for a custom gateway
         # proxying one of them. Strict providers (Mistral, Groq, Cerebras) never get the field.
         "reasoning_echo": False,
-        # Turn liveness watchdog: a turn with no observable progress for `timeout_s` seconds is
-        # logged, force-interrupted so the UI can retry, and its lease stops renewing so stale-turn
-        # cleanup can reclaim the session even if the interrupt can't unwind a wedged frame.
-        # timeout_s <= 0 disables; poll_s = sampling interval. Invalid values (NaN, Inf,
-        # non-positive poll) warn and fall back to defaults. See agent/turn_liveness.py.
+        # Turn liveness watchdog: no progress for timeout_s seconds is logged and force-interrupted
+        # so the UI can retry; the lease stops renewing so cleanup can reclaim a wedged frame.
+        # timeout_s <= 0 disables; poll_s is the sample interval. Invalid values fall back to defaults.
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
-        # Opt-in: one rebuild when SOUL.md, memories/MEMORY.md or memories/USER.md change.
-        # Off keeps the stored prompt until /new or `hermes sessions refresh-prompts`.
+        # Off: SOUL.md, memories/MEMORY.md and memories/USER.md stay frozen until /new or refresh-prompts.
         "identity_prompt_refresh": False,
     },
 
