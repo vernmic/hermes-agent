@@ -9,8 +9,11 @@ normal builder: history, session id and the tools[] pin are kept, ``on_session_s
 fire, and the new bytes plus the epoch are persisted so every later turn restores them verbatim.
 One prefix-cache break per request.
 
-No request recorded means the stored prompt is reused exactly as before: the only extra work is
-one ``state_meta`` point read. Nothing watches files and nothing changes mid-turn.
+``agent.identity_prompt_refresh`` (default off) adds one predicate to that same rebuild:
+SOUL.md, memories/MEMORY.md and memories/USER.md. A change, or a stored prompt with no recorded
+digest, rebuilds once and stores the digest next to the epoch. With the setting off, no request
+recorded means the stored prompt is reused exactly as before: the only extra work is one
+``state_meta`` point read. Nothing changes mid-turn.
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 # model_config key: the refresh epoch the session's stored prompt already satisfies.
 SESSION_EPOCH_KEY = "prompt_refresh_epoch"
+# model_config key: digest of the identity files that stored prompt was built from.
+IDENTITY_DIGEST_KEY = "identity_files_digest"
+_IDENTITY_FILES = ("SOUL.md", "memories/MEMORY.md", "memories/USER.md")
 
 
 def requested_epoch(agent: Any) -> int:
@@ -60,6 +66,159 @@ def stored_prompt_refresh_epoch(agent: Any, session_row: Any) -> int:
     return 0
 
 
+def identity_prompt_refresh_enabled() -> bool:
+    """``agent.identity_prompt_refresh`` in config.yaml. Default off; a read failure stays off."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        from utils.env import is_truthy_value
+
+        agent_cfg = load_config_readonly().get("agent") or {}
+        return is_truthy_value(agent_cfg.get("identity_prompt_refresh"), default=False)
+    except Exception:
+        logger.debug("identity prompt refresh config read failed", exc_info=True)
+        return False
+
+
+def identity_files_digest(home: Any) -> str:
+    """Short hash of the profile identity files. Missing files hash as empty."""
+    import hashlib
+    from pathlib import Path
+
+    home = Path(home)
+    digest = hashlib.sha256()
+    for rel in _IDENTITY_FILES:
+        digest.update(rel.encode())
+        digest.update(b"\0")
+        path = home / rel
+        try:
+            data = path.read_bytes() if path.is_file() else b""
+        except OSError:
+            data = b""
+        digest.update(data)
+        digest.update(b"\0")
+    return digest.hexdigest()[:16]
+
+
+def _identity_home(agent: Any):
+    """Real profile home, or None when it cannot be resolved (fail closed: keep the cache)."""
+    from pathlib import Path
+
+    from agent.system_prompt import _agent_home
+
+    home = _agent_home(agent)
+    if home is None:
+        return None
+    try:
+        home = Path(home)
+        if not home.is_dir():
+            return None
+    except (OSError, TypeError):
+        return None
+    return home
+
+
+def _current_identity_digest(agent: Any) -> str:
+    home = _identity_home(agent)
+    if home is None:
+        return ""
+    return identity_files_digest(home)
+
+
+def _recorded_identity_digest(session_row: Any) -> str:
+    from persistence.conversation.sessions import parse_model_config
+
+    value = parse_model_config((session_row or {}).get("model_config")).get(IDENTITY_DIGEST_KEY)
+    return value if isinstance(value, str) else ""
+
+
+def identity_files_prompt_stale(agent: Any, session_row: Any) -> bool:
+    """True when identity refresh is on and the recorded digest does not match disk.
+
+    Fail closed (reuse the cached prompt) when the setting is off, the home cannot be
+    resolved, or the check itself fails. A real home with no recorded digest is stale:
+    one rebuild adopts the digest.
+    """
+    if not identity_prompt_refresh_enabled():
+        return False
+    try:
+        digest = _current_identity_digest(agent)
+        if not digest:
+            return False
+        return _recorded_identity_digest(session_row) != digest
+    except Exception:
+        logger.debug("identity-file stamp check failed", exc_info=True)
+        return False
+
+
+def note_identity_digest(agent: Any, session_row: Any) -> None:
+    """Remember the digest a reused prompt already satisfies, for the warm-agent path."""
+    if not identity_prompt_refresh_enabled():
+        return
+    recorded = _recorded_identity_digest(session_row)
+    if recorded:
+        agent._identity_files_digest = recorded
+
+
+def _patch_model_config(agent: Any, patch: dict) -> bool:
+    from agent.agent_init_session import agent_interface
+
+    db = getattr(agent, "_session_db", None)
+    if not db:
+        return True
+    store = agent_interface(agent)
+    try:
+        (store.sessions.patch_model_config if store is not None
+         else db.patch_session_model_config)(agent.session_id, patch)
+    except Exception:
+        logger.warning(
+            "Could not record prompt refresh state (session=%s); the refresh re-fires next turn.",
+            agent.session_id, exc_info=True)
+        return False
+    return True
+
+
+def persist_identity_digest(agent: Any) -> None:
+    """Store the current identity digest when the setting is on. Failures re-fire next turn."""
+    if not identity_prompt_refresh_enabled():
+        return
+    try:
+        digest = _current_identity_digest(agent)
+    except Exception:
+        logger.debug("identity-file digest failed", exc_info=True)
+        return
+    if not digest:
+        return
+    if _patch_model_config(agent, {IDENTITY_DIGEST_KEY: digest}):
+        agent._identity_files_digest = digest
+
+
+def pending_prompt_rebuild(agent: Any, session_row: Any) -> tuple[int, str] | None:
+    """``(epoch, reason)`` when the stored prompt should rebuild, else None.
+
+    ``reason`` is ``operator`` (``hermes sessions refresh-prompts``) or ``identity``.
+    An operator request wins when both apply; one rebuild satisfies both.
+    """
+    epoch = stored_prompt_refresh_epoch(agent, session_row)
+    if epoch:
+        return epoch, "operator"
+    if identity_files_prompt_stale(agent, session_row):
+        return requested_epoch(agent), "identity"
+    return None
+
+
+def _identity_warm_stale(agent: Any) -> bool:
+    if not identity_prompt_refresh_enabled():
+        return False
+    try:
+        digest = _current_identity_digest(agent)
+    except Exception:
+        logger.debug("identity-file stamp check failed", exc_info=True)
+        return False
+    if not digest:
+        return False
+    return getattr(agent, "_identity_files_digest", None) != digest
+
+
 def stamp_prompt_epoch(agent: Any, epoch: int) -> None:
     """Record that the agent's freshly built prompt satisfies ``epoch`` (read BEFORE the build, so a
     request that lands mid-build still fires on the next turn)."""
@@ -69,32 +228,24 @@ def stamp_prompt_epoch(agent: Any, epoch: int) -> None:
 
 
 def _persist_epoch(agent: Any, epoch: int) -> bool:
-    from agent.agent_init_session import agent_interface
-
-    db = getattr(agent, "_session_db", None)
-    if not db:
-        return True
-    store = agent_interface(agent)
-    try:
-        (store.sessions.patch_model_config if store is not None
-         else db.patch_session_model_config)(agent.session_id, {SESSION_EPOCH_KEY: epoch})
-    except Exception:
-        logger.warning("Could not record the prompt refresh epoch (session=%s); the refresh re-fires "
-                       "next turn.", agent.session_id, exc_info=True)
-        return False
-    return True
+    return _patch_model_config(agent, {SESSION_EPOCH_KEY: epoch})
 
 
-def rebuild_for_refresh(agent: Any, system_message: Any, conversation_history: Any, epoch: int) -> None:
+def rebuild_for_refresh(agent: Any, system_message: Any, conversation_history: Any, epoch: int,
+                        *, reason: str = "operator") -> None:
     """Rebuild the session's prompt from current sources and persist it with ``epoch``."""
     from agent.agent_init_session import agent_interface
     from agent.prompt_builder import clear_skills_system_prompt_cache
     from agent.surface_switch import stage_surface_switch_note
     from hermes_cli.observability.shared_metrics_efficiency import record_cache_break
 
-    logger.info("Operator requested a system prompt refresh (epoch %d) for session %s; rebuilding it "
-                "from current SOUL.md, skills and context files (one-time prefix-cache break).",
-                epoch, agent.session_id)
+    if reason == "identity":
+        logger.info("Identity files changed for session %s; rebuilding system prompt "
+                    "(one-time prefix-cache break).", agent.session_id)
+    else:
+        logger.info("Operator requested a system prompt refresh (epoch %d) for session %s; rebuilding it "
+                    "from current SOUL.md, skills and context files (one-time prefix-cache break).",
+                    epoch, agent.session_id)
     # Same boundary compaction uses: memory reloads from disk, plugin sections re-render.
     agent._invalidate_system_prompt()
     agent._auto_load_skills_resolved = False  # pinned skills (skills.auto_load) re-read too
@@ -113,8 +264,11 @@ def rebuild_for_refresh(agent: Any, system_message: Any, conversation_history: A
             logger.warning("Could not persist the refreshed system prompt (session=%s); the refresh "
                            "re-fires next turn.", agent.session_id, exc_info=True)
             return
-    if _persist_epoch(agent, epoch):
+    # Epoch 0 is "no operator request". Writing it would touch model_config on an
+    # identity-only rebuild. The restore path already recorded the seen epoch.
+    if epoch and _persist_epoch(agent, epoch):
         agent._prompt_refresh_epoch = epoch
+    persist_identity_digest(agent)
 
 
 def refresh_warm_prompt(agent: Any, system_message: Any, conversation_history: Any) -> None:
@@ -127,3 +281,6 @@ def refresh_warm_prompt(agent: Any, system_message: Any, conversation_history: A
     epoch = requested_epoch(agent)
     if epoch > seen:
         rebuild_for_refresh(agent, system_message, conversation_history, epoch)
+        return
+    if _identity_warm_stale(agent):
+        rebuild_for_refresh(agent, system_message, conversation_history, seen, reason="identity")
