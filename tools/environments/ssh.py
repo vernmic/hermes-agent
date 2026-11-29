@@ -92,8 +92,11 @@ _MSYS_UNAME_PREFIXES = ("MINGW", "MSYS", "CYGWIN")
 
 
 def _windows_native_tar_enabled() -> bool:
-    """Opt-in gate (default off): extract bulk uploads with the native Windows tar on MSYS remotes."""
-    return os.environ.get("HERMES_SSH_WINDOWS_NATIVE_TAR", "").strip().lower() in ("1", "true", "yes", "on")
+    """Whether bulk uploads to a Windows (MSYS/Git Bash) remote may switch to the native Windows tar.
+    Auto by default: the switch only happens when the remote reports MSYS, so Linux and macOS remotes
+    run exactly the same command as before. ``HERMES_SSH_WINDOWS_NATIVE_TAR=0`` (or false/off/no)
+    keeps MSYS tar everywhere."""
+    return os.environ.get("HERMES_SSH_WINDOWS_NATIVE_TAR", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 class SSHEnvironment(BaseEnvironment):
@@ -216,13 +219,24 @@ class SSHEnvironment(BaseEnvironment):
                             "the connection is re-established automatically."))
 
     def _detect_remote_home(self) -> str:
-        """Detect the remote user's home directory."""
+        """Detect the remote user's home directory. The same round trip reports ``uname -s`` so a
+        Windows (MSYS/Git Bash) remote is recognised without an extra SSH call; with the native-tar
+        switch off the probe is the plain ``echo $HOME`` it always was."""
+        probe_os = _windows_native_tar_enabled()
         with contextlib.suppress(Exception):
-            result = self._run_ssh("echo $HOME", timeout=10)
-            if result.returncode == 0 and result.stdout.strip():
-                logger.debug("SSH: remote home = %s", result.stdout.strip())
+            result = self._run_ssh("echo $HOME; uname -s 2>/dev/null || :" if probe_os else "echo $HOME",
+                                   timeout=10)
+            lines = result.stdout.splitlines() if probe_os else [result.stdout]
+            home = lines[0].strip() if lines else ""
+            if result.returncode == 0 and home:
+                if probe_os and len(lines) > 1:
+                    self._remote_msys = lines[1].strip().upper().startswith(_MSYS_UNAME_PREFIXES)
+                    if self._remote_msys:
+                        logger.info("SSH: %s runs MSYS (Git Bash); bulk uploads extract with the native "
+                                    "Windows tar", self.host)
+                logger.debug("SSH: remote home = %s", home)
                 self._remote_home_detected = True
-                return result.stdout.strip()
+                return home
         return "/root" if self.user == "root" else f"/home/{self.user}"
 
     def _ensure_remote_dirs(self) -> None:
@@ -241,24 +255,18 @@ class SSHEnvironment(BaseEnvironment):
             raise _sync_error(f"scp failed: {result.stderr.strip()}", f"File sync to {self.user}@{self.host}")
 
     def _remote_is_msys(self) -> bool:
-        """True when the remote shell is MSYS/Git Bash on Windows (``uname -s`` = MINGW*/MSYS*/CYGWIN*).
-        Probed once, only when the native-tar gate is on; any probe failure counts as not MSYS."""
-        cached = getattr(self, "_remote_msys", None)
-        if cached is None:
-            cached = False
-            with contextlib.suppress(Exception):
-                result = self._run_ssh("uname -s", timeout=10)
-                if result.returncode == 0:
-                    cached = result.stdout.strip().upper().startswith(_MSYS_UNAME_PREFIXES)
-            self._remote_msys = cached
-        return cached
+        """True when the connect-time probe saw an MSYS/Git Bash remote (``uname -s`` = MINGW*/MSYS*/
+        CYGWIN*). No SSH call of its own: a failed or skipped probe counts as not MSYS."""
+        return bool(getattr(self, "_remote_msys", False))
 
     def _remote_extract_command(self, base: str) -> str:
         """Remote side of the bulk-upload tar pipe."""
         if _windows_native_tar_enabled() and self._remote_is_msys():
             # MSYS programs (Git Bash tar, cat, dd) intermittently fail reading a Win32-OpenSSH stdin
-            # pipe ("Cannot read: Bad address") and can be left spinning; the native bsdtar reads it
-            # reliably. --no-overwrite-dir guards POSIX home modes and has no Windows meaning.
+            # pipe ("Cannot read: Bad address") and are then left spinning a CPU core after the
+            # connection is gone; the native bsdtar reads the pipe reliably and exits when it closes.
+            # Sync-back is unaffected: MSYS tar writing to stdout streams correctly.
+            # --no-overwrite-dir guards POSIX home modes and has no Windows meaning.
             return (f'"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf - '
                     f'-C "$(cygpath -w {shlex.quote(base)})"')
         # --no-overwrite-dir keeps tar from stamping the staging dir's mode onto
