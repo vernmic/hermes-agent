@@ -268,6 +268,7 @@ For cloud sandbox backends, persistence is filesystem-oriented. `TERMINAL_LIFETI
 | `TERMINAL_SSH_USER` | SSH username |
 | `TERMINAL_SSH_PORT` | SSH port (default: 22) |
 | `TERMINAL_SSH_KEY` | Path to private key |
+| `HERMES_SSH_WINDOWS_NATIVE_TAR` | On a Windows remote whose shell is Git Bash/MSYS, bulk file sync extracts with the built-in Windows `tar.exe`, because MSYS `tar` cannot reliably read a Windows OpenSSH stdin pipe. Detected automatically; set `0` to keep MSYS `tar` (default: auto) |
 
 ## Container Resources (Docker, Modal, Daytona, container plugin backends)
 
