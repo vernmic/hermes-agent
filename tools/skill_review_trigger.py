@@ -544,7 +544,10 @@ def _create_ungrouped_card(record: dict[str, Any], cfg: Optional[dict[str, Any]]
 
         existing = _find_task(conn, key)
         if existing is not None:
-            _append_redundant_comment(conn, existing["id"], record)
+            # A merged row's occurrences are commented by drain's attempt loop;
+            # only an attempt-less record needs its comment here (spec 5.3).
+            if not record.get("attempts"):
+                _append_redundant_comment(conn, existing["id"], record)
             _update_body_last_seen(conn, existing["id"], _now_iso())
             conn.commit()
             return existing["id"], False

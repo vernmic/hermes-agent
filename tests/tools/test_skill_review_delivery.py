@@ -73,3 +73,99 @@ def test_approved_landing_annotates_refused_proposal_without_new_card(tmp_path, 
         assert 'gate_pass' in note and 'landed' in note
     finally:
         conn.close()
+
+
+def _armed_cfg(tmp_path):
+    return {'enabled': True, 'dry_run': False, 'grouping': 'skill_session',
+            'outbox_path': str(tmp_path / 'outbox.jsonl'), 'automatic_delivery': False}
+
+
+def _patch_entry(identity, session, sha='b'):
+    return {'id': identity, 'ts': '2026-10-07T00:00:00+00:00', 'actor': 'curator',
+            'skill': 'skill', 'action': 'patch', 'before': [{'path': 'skill/SKILL.md', 'sha256': 'a'}],
+            'after': [{'path': 'skill/SKILL.md', 'sha256': sha}], 'evidence': {'session_id': session}}
+
+
+def test_retry_after_done_updates_existing_row(tmp_path, monkeypatch):
+    """t_36e0cb4c acceptance: a second trigger for the same proposal after the
+    row is done must update that row, never append a duplicate dedup_key."""
+    from hermes_cli import kanban_db, kanban_db_connect
+    from tools import skill_review_trigger as trigger
+    kanban_db.init_db(tmp_path / 'kanban.db')
+    monkeypatch.setattr(trigger, '_kanban_conn', lambda *args: kanban_db_connect.connect(tmp_path / 'kanban.db'))
+    cfg = _armed_cfg(tmp_path)
+    assert trigger.on_landed_mutation(_patch_entry('one', 's1'), cfg) == 'enqueued'
+    assert trigger.drain_outbox(cfg)['created'] == 1  # row done, card still open
+    assert trigger.on_landed_mutation(_patch_entry('two', 's2'), cfg) == 'enqueued'
+    rows = trigger._read_outbox(cfg)
+    keys = [row['dedup_key'] for row in rows]
+    assert len(rows) == 1 and keys.count(keys[0]) == 1  # updated, not appended
+    assert len(rows[0].get('attempts', [])) == 1 and rows[0]['status'] == 'pending'
+    stats = trigger.drain_outbox(cfg)  # retry dedupes onto the open card
+    assert stats['created'] == 0 and stats['deduped'] == 1
+    rows = trigger._read_outbox(cfg)
+    assert len(rows) == 1 and rows[0]['status'] == 'done'
+    conn = kanban_db_connect.connect(tmp_path / 'kanban.db')
+    try:
+        assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 1
+        assert conn.execute('SELECT count(*) FROM task_comments').fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_recurrence_after_terminal_card_appends_epoch_keyed_row(tmp_path, monkeypatch):
+    """Spec 5.4: a genuine recurrence (card terminal, capture postdates its
+    completion) re-fires under an epoch-salted dedup_key -- a distinct key, so
+    the outbox still holds exactly one row per key."""
+    from hermes_cli import kanban_db, kanban_db_connect
+    from tools import skill_review_trigger as trigger
+    kanban_db.init_db(tmp_path / 'kanban.db')
+    monkeypatch.setattr(trigger, '_kanban_conn', lambda *args: kanban_db_connect.connect(tmp_path / 'kanban.db'))
+    cfg = _armed_cfg(tmp_path)
+    assert trigger.on_landed_mutation(_patch_entry('one', 's1'), cfg) == 'enqueued'
+    assert trigger.drain_outbox(cfg)['created'] == 1
+    conn = kanban_db_connect.connect(tmp_path / 'kanban.db')
+    try:
+        conn.execute("UPDATE tasks SET status='done', completed_at=1760000000")  # 2025-10: predates capture
+        conn.commit()
+    finally:
+        conn.close()
+    assert trigger.on_landed_mutation(_patch_entry('two', 's2'), cfg) == 'enqueued'
+    rows = trigger._read_outbox(cfg)
+    assert len(rows) == 2
+    base = rows[0]['dedup_key']
+    assert rows[1]['dedup_key'].startswith(base + ':') and rows[1]['status'] == 'pending'
+    assert trigger.drain_outbox(cfg)['created'] == 1  # recurrence earns a fresh card
+    conn = kanban_db_connect.connect(tmp_path / 'kanban.db')
+    try:
+        assert conn.execute('SELECT count(*) FROM tasks').fetchone()[0] == 2
+    finally:
+        conn.close()
+
+
+def test_resolution_backfill_marks_terminal_cards(tmp_path, monkeypatch):
+    """t_36e0cb4c item 2: done rows whose card is terminal get an automatic
+    resolution; a voluntary richer resolution is never overwritten."""
+    from hermes_cli import kanban_db, kanban_db_connect
+    from tools import skill_review_delivery as delivery
+    from tools import skill_review_trigger as trigger
+    kanban_db.init_db(tmp_path / 'kanban.db')
+    monkeypatch.setattr(trigger, '_kanban_conn', lambda *args: kanban_db_connect.connect(tmp_path / 'kanban.db'))
+    cfg = _armed_cfg(tmp_path)
+    trigger.on_landed_mutation(_patch_entry('one', 's1'), cfg)
+    trigger.drain_outbox(cfg)
+    conn = kanban_db_connect.connect(tmp_path / 'kanban.db')
+    try:
+        conn.execute("UPDATE tasks SET status='done', completed_at=1760000000")
+        conn.commit()
+    finally:
+        conn.close()
+    assert delivery.backfill_resolutions(cfg) == 1
+    row = trigger._read_outbox(cfg)[0]
+    assert row['resolution']['outcome'] == 'card_done'
+    assert row['resolution']['resolved_by_task'] == row['task_id']
+    assert row['resolution']['automatic'] is True
+    row['resolution'] = {'outcome': 'DECLINED', 'resolved_by_task': 't_worker'}
+    trigger._write_outbox([row], cfg)
+    assert delivery.backfill_resolutions(cfg) == 0  # voluntary resolution kept
+    assert trigger._read_outbox(cfg)[0]['resolution']['outcome'] == 'DECLINED'
