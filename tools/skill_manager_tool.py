@@ -821,18 +821,9 @@ def skill_manage(
     structured write evidence (lesson/dimension/check/marks); it rides in the
     pre_skill_write policy payload only and is never part of the model schema."""
     if operations is not None:
-        # ONE pre_skill_write decision for the whole operations[] batch (an external gate
-        # reads proposal["operations"]); the per-op replays inside run under the same
-        # checked scope, so no operation is judged twice.
-        from tools import skill_write_policy as _swp_batch
-        with _swp_batch.governed_scope({"operations": operations, "evidence": evidence},
-                                       session_id=session_id) as _batch_decision:
-            if not _batch_decision.get("allowed", True):
-                return tool_error(_batch_decision.get("reason", "Skill policy refused"),
-                                  success=False)
-            return _skill_manage_batch(
-                operations, default_name=name or None, task_id=task_id, session_id=session_id,
-                evidence=evidence)
+        return _skill_manage_batch(
+            operations, default_name=name or None, task_id=task_id, session_id=session_id,
+            evidence=evidence)
     if (preflight := _background_review_preflight(action, name)) is not None:
         return json.dumps(preflight, ensure_ascii=False)
     # Approval gate: skills are too large to review inline, so they always stage regardless
@@ -840,27 +831,17 @@ def skill_manage(
     args = dict(content=content, category=category, file_path=file_path, file_content=file_content,
                 old_string=old_string, new_string=new_string, replace_all=replace_all,
                 absorbed_into=absorbed_into)
-    # Pre-mutation skill policy (an external pre_skill_write gate, e.g. Jev): one decision
-    # over the exact payload, before approval staging and before the mutation lock, so a
-    # refusal stages and writes nothing. Stock installs (no callback registered and
-    # skills.unattended_write_policy_required off) never consult it. An unknown action is
-    # rejected below and never reaches a hook.
-    from tools import skill_write_policy as _swp
-    _policy_payload = {"action": action, "name": name, **args, "task_id": task_id,
-                       "session_id": session_id, "evidence": evidence}
-    if action in _ACTION_HANDLERS:
-        with _swp.governed_scope(_policy_payload, session_id=session_id) as _policy_decision:
-            if not _policy_decision.get("allowed", True):
-                return tool_error(_policy_decision.get("reason", "Skill policy refused"),
-                                  success=False)
-            return _skill_manage_apply(action, name, args=args, task_id=task_id,
-                                       session_id=session_id)
-    return _skill_manage_apply(action, name, args=args, task_id=task_id, session_id=session_id)
+    # The policy decision is taken inside the mutation lock (see _skill_manage_apply): a
+    # gate's preview must judge the same bytes the handler mutates. An unknown action is
+    # rejected there and never reaches a hook.
+    return _skill_manage_apply(action, name, args=args, task_id=task_id, session_id=session_id,
+                               evidence=evidence)
 
 
-def _skill_manage_apply(action, name, *, args, task_id, session_id) -> str:
-    """Post-policy path: approval staging, shape/name validation, the mutation lock,
-    handler dispatch, and the success bookkeeping. The body is the pre-policy body."""
+def _skill_manage_apply(action, name, *, args, task_id, session_id, evidence=None) -> str:
+    """Approval staging, shape/name validation, the mutation lock with the skill policy
+    decision taken under it (R1: the judged base is the mutated base), handler dispatch,
+    and the success bookkeeping."""
     if (gate_result := _apply_skill_write_gate(action, name, **args)) is not None:
         return gate_result
     if (shape_err := _op_shape_error(action, args)) is not None:
@@ -872,7 +853,29 @@ def _skill_manage_apply(action, name, *, args, task_id, session_id) -> str:
     # A mutation is read-modify-write even when its action eventually delegates
     # to a helper: guards, ledger capture, patch matching, validation, rollback,
     # and the atomic replacement all belong to the same ownership window.
-    with _skill_mutation_lock(name):
+    # R1: the pre_skill_write decision runs with the skill's mutation lock HELD, on the
+    # same base the handler mutates (the runtime's write_scope-inside-the-lock contract).
+    # A concurrent writer cannot change the package between an allow and the write.
+    from tools import skill_write_policy as _swp
+    from contextlib import ExitStack as _ExitStack
+    _policy_payload = {"action": action, "name": name, **args, "task_id": task_id,
+                       "session_id": session_id, "evidence": evidence}
+    with _ExitStack() as _scope_stack:
+        _scope_stack.enter_context(_skill_mutation_lock(name))
+        if _swp.governed():
+            _previews = None
+            with suppress(Exception):
+                from tools import skill_ledger as _pl
+                _pre = _find_skill(name)
+                if _pre:
+                    _manifest = _pl.capture_before(_pre["path"], skill=name) or []
+                    _previews = {name: {"skill_id": name, "path": str(_pre["path"]),
+                                        "before": _manifest,
+                                        "existing_files": [e.get("path") for e in _manifest]}}
+            _decision = _scope_stack.enter_context(
+                _swp.write_scope(_policy_payload, session_id=session_id, previews=_previews))
+            if not _decision.get("allowed", True):
+                return tool_error(_decision.get("reason", "Skill policy refused"), success=False)
         # Ledger pre-capture: telemetry, not a gate — failures must NEVER block the mutation. delete
         # destroys the whole package (consolidation may have re-homed support files first), so
         # complete it from the newest curator backup or a restore is hollow.

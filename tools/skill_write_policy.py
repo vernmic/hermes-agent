@@ -99,18 +99,3 @@ def write_scope(payload, *, session_id=None, previews=None):
         if token is not None:
             reset_gate_context(token)
 
-
-@contextmanager
-def governed_scope(payload, *, session_id=None, previews=None):
-    """One policy decision around a mutation.
-
-    Stock writes (no ``pre_skill_write`` callback and the config key off) pass
-    through without calling the hook. A decision already made in this scope
-    (``_checked``) is not made again, so a batch's per-op replay is not a
-    second judgment.
-    """
-    if _checked.get() or not governed():
-        yield {'allowed': True, 'gate': None}
-        return
-    with write_scope(payload, session_id=session_id, previews=previews) as decision:
-        yield decision
