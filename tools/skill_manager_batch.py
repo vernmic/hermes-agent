@@ -223,8 +223,9 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
     only legal as the SOLE op (its recoverable-archive path doesn't compose with
     rollback) and routes to the single-op handler. ``default_name`` is the legacy
     top-level ``name`` fallback (staged replay). ``evidence`` is the caller's structured
-    write evidence; the ONE pre_skill_write decision over ``operations[]`` was already
-    taken by ``skill_manage`` (its checked scope covers these per-op replays)."""
+    write evidence; the ONE pre_skill_write decision over the normalized ``operations[]``
+    is taken here under every target's mutation lock (its checked scope covers the per-op
+    replays)."""
     from tools import skill_manager_tool as _smt
     from tools.registry import tool_error
     if not isinstance(operations, list) or not operations:
@@ -243,6 +244,12 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
     names, err = _validate_batch_ops(operations, default_name, tool_error)
     if err is not None:
         return err
+    # R2: resolve every op's effective skill name ONCE (the op's own name, else the call's
+    # top-level default) and use the SAME normalized operations for the policy proposal, the
+    # staged payload and the per-op replay -- an execution-visible identity must be
+    # judgment-visible (a gate's preview refuses a proposal with no skill identity).
+    operations = [dict(op, name=names[i]) if isinstance(op, dict) else op
+                  for i, op in enumerate(operations)]
     if not _smt._skill_gate_bypass.get():
         # Approval gate for the WHOLE batch as one pending write.
         def _staging(wa):
@@ -252,10 +259,20 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         staged = _smt._run_write_gate(_staging)
         if staged is not None:
             return staged
-    # Every target's lock is held from the snapshot through commit or rollback; the per-op
+    # Every target's lock is held from the judgment through commit or rollback; the per-op
     # skill_manage() calls re-enter them. Without the outer fence a concurrent writer landing
     # between the snapshot and a rollback would be silently reverted.
-    with _smt._skill_mutation_locks(names):
+    # R1: the ONE pre_skill_write decision over the normalized operations[] runs under those
+    # locks, so the judged base is the base the per-op replay mutates.
+    from contextlib import ExitStack
+    from tools import skill_write_policy as _swp
+    with ExitStack() as _scope_stack:
+        _scope_stack.enter_context(_smt._skill_mutation_locks(names))
+        _decision = _scope_stack.enter_context(
+            _swp.write_scope({"operations": operations, "evidence": evidence},
+                             session_id=session_id))
+        if not _decision.get("allowed", True):
+            return tool_error(_decision.get("reason", "Skill policy refused"), success=False)
         snap_root = Path(tempfile.mkdtemp(prefix="skill_batch_"))
         create_targets = {names[i]: _smt._resolve_skill_dir(names[i], op.get("category"))
                           for i, op in enumerate(operations) if op.get("action") == "create"}
