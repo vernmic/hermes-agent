@@ -105,6 +105,9 @@ class MemoryProvider(ABC):
     # Providers that durably checkpoint every successful on_pre_compress() set this to
     # PRE_COMPRESS_CHECKPOINT_API_VERSION; 1 = best-effort legacy.
     pre_compress_checkpoint_api_version = 1
+    # 1 = prefetch_candidates(feed) -> {candidates, error, feed_hash, ...}.
+    # Anything else keeps the string prefetch() path.
+    structured_recall_api_version = 0
 
     @property
     @abstractmethod
@@ -145,6 +148,16 @@ class MemoryProvider(ABC):
         """Formatted recall context for the upcoming turn ("" if none). Must be fast — recall
         in the background and return cached results; ``session_id`` scopes concurrent sessions."""
         return ""
+
+    def prefetch_candidates(
+        self, feed: dict[str, Any], *, session_id: str = "",
+    ) -> dict[str, Any]:
+        """Opt-in struct_feed_v1 candidates with bank-qualified ids and provenance.
+
+        Version 1 providers return text, tags, dates, scores and per-call errors,
+        never a previous-turn cache. Legacy providers keep :meth:`prefetch`.
+        """
+        return {"candidates": [], "error": "unsupported"}
 
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         """Queue a background recall after each turn; prefetch() consumes it next turn."""

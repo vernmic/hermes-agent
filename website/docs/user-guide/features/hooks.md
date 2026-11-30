@@ -458,6 +458,7 @@ Payload fields below are the exact event-specific fields supplied by each call s
 | `transform_terminal_output` | Transform | After bounded foreground process capture, before final output limiting; first string replaces output. | `command`, `output`, `returncode`, `task_id`, `env_type` | Command/output may contain credentials. |
 | `pre_transcription` | Transform | Fired by the STT dispatcher after provider resolution and before any backend (built-in, command-type, or plugin-registered) is invoked; dict results are applied in registration order, last-writer-wins per field (`prompt`, `language`, `model`; `file_path` is read-only). | `file_path`, `provider`, `model`, `language`, `prompt`, `source` | The final prompt is uploaded to the configured STT provider with the audio — keep secrets out of hook returns. |
 | `pre_llm_call` | Directive/control | Once per turn before the loop; all valid string/`{"context": ...}` returns are joined and injected into the user message; the first valid `{"action": "block", "message": ...}` ends the turn before any inference request. | `session_id`, `task_id`, `turn_id`, `user_message`, `conversation_history`, `is_first_turn`, `model`, `platform`, `parent_session_id`, `sender_id` | Full user message and conversation history. |
+| [`pre_memory_recall`](#pre_memory_recall) | Directive/control | Once per turn, only when `memory.structured_recall` is true, before external recall. The first dict that contains `feed` wins. `apply` false keeps the legacy prefetch text. A fork or a caller from another profile does not fire it. | `session_id`, `conversation_history`, `user_message`, `turn_id`, `platform`, `parent_session_id`, `turn_number` | The current ask and conversation history. |
 | `post_llm_call` | Observer | Successful, non-interrupted turn finalization; return ignored. | `session_id`, `task_id`, `turn_id`, `user_message`, `assistant_response`, `conversation_history`, `model`, `platform`, `side_question_token`, `review_signals` | Full prompt, response, and history. |
 | `transform_llm_output` | Transform | Before `post_llm_call` and final delivery; first non-empty string replaces the response. | `response_text`, `session_id`, `model`, `platform` | Full final assistant text. |
 | `pre_verify` | Directive/control | At the bounded edited-code verify gate; first valid continue/block-stop directive keeps the turn going. | `session_id`, `platform`, `model`, `coding`, `attempt`, `final_response`, `changed_paths` | Draft response and changed paths. |
@@ -856,6 +857,48 @@ def log_response_length(session_id, assistant_response, model, **kwargs):
 def register(ctx):
     ctx.register_hook("post_llm_call", log_response_length)
 ```
+
+---
+
+### `pre_memory_recall`
+
+Fires **once per turn**, before external memory recall, and only when `memory.structured_recall` is true. With the key false (the default) Hermes keeps the legacy string prefetch and does not call this hook.
+
+**Callback signature:**
+
+```python
+def prepare(*, session_id, conversation_history, user_message, turn_id="",
+            platform="", parent_session_id="", turn_number=0, **kwargs):
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `session_id` | `str` | Current session |
+| `conversation_history` | `list` | Messages assembled for this turn |
+| `user_message` | `str` | The typed ask, with skill scaffolding removed from the query the provider sees |
+| `turn_id` | `str` | This turn's id, or `""` |
+| `platform` | `str` | Where the session is running (`"cli"`, `"telegram"`, ...) |
+| `parent_session_id` | `str` | Parent session when this turn is a child, else `""` |
+| `turn_number` | `int` | User-turn count |
+
+**Return value:** the first dict that contains the key `feed` wins. Other returns are ignored. Zero hooks, or no dict with `feed`, keeps the legacy prefetch exactly.
+
+```python
+return {
+    "apply": True,
+    "feed": {"version": "struct_feed_v1", "query": user_message},
+    "context": "",
+    "recall_deadline": None,
+    "recall_timeout_seconds": None,
+    "select_results": lambda batches: "",
+}
+```
+
+`select_results(batches)` must return a string. Each batch may carry `provider`, `error`, `feed_hash`, `query_provenance`, `query_errors`, and `candidates` (dicts with `id`, `text`, and optional `tags` and `date`). `apply` false means the selector ran and the legacy prefetch is what gets injected. `context` is ephemeral text merged into the current user message, never the system prompt. A non-string selector result is withheld.
+
+A provider that sets `structured_recall_api_version = 1` is called with `prefetch_candidates(feed, session_id=...)`. Any other version uses `prefetch(query)`.
+
+**Fires:** `agent/turn_selection.py` `select_turn_context`, from `agent/turn_context.py` when `memory.structured_recall` is true and the turn was not vetoed. The call goes through `hermes_cli.lifecycle.invoke_hook`.
 
 ---
 

@@ -952,9 +952,12 @@ memory:
   memory_char_limit: 2200   # ~800 tokens
   user_char_limit: 1375     # ~500 tokens
   write_approval: false     # true = require approval for memory-tool writes
+  structured_recall: false  # true = let a pre_memory_recall plugin select this turn's recall
 ```
 
 With `memory.write_approval: true`, writes made through the `memory` tool need your approval before they land: interactive CLI turns prompt inline; messaging sessions and the background self-improvement review stage the write for `/memory pending` → `/memory approve <id>` / `/memory reject <id>` review. Toggle at runtime with `/memory approval on|off`. See [Controlling memory writes](./features/memory.md#controlling-memory-writes-write_approval).
+
+`memory.structured_recall` defaults to false. Leave it false to keep the legacy string prefetch on every turn; the `pre_memory_recall` hook is not called. Set it true only when a plugin registers that hook. The plugin can return a feed and ephemeral context for the current user message. A plan with `apply` false, or no registered hook, still injects the legacy prefetch. The system prompt is unchanged.
 
 ## Context File Truncation
 
