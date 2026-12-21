@@ -97,4 +97,3 @@ def write_scope(payload, *, session_id=None, previews=None):
             _checked.reset(checked)
         if token is not None:
             trigger.reset_gate_context(token)
-
