@@ -41,7 +41,10 @@ Adding one: add an entry to `_RAW_INLINE_TOOL_EXECUTORS` there (no `if name == .
 
 - **Prompt caching must not break.** Never alter past context, change toolsets, reload memories,
   or rebuild the system prompt mid-conversation. The system prompt is byte-stable for the life of
-  a conversation; the ONLY context mutation is compression. Anything that must inject content
+  a conversation; the only default context mutation is compression. The one opt-in exception is
+  `agent.identity_prompt_refresh` (default off): a continuing session may rebuild its stored prompt
+  once when SOUL.md, memories/MEMORY.md or memories/USER.md change, keeping history and the pinned
+  tool list. Anything that must inject content
   mid-conversation rides a **user message or tool result**, never the system prompt: skill slash
   commands (`agent/skill_commands.py`) inject as a user message; subdirectory `AGENTS.md` hints
   (`agent/subdirectory_hints.py`) append to the tool result (head+tail truncated past `_MAX_HINT_CHARS = 32_000`;
@@ -77,7 +80,8 @@ id; native Responses/Codex compaction paths are provider-specific. A stalled sum
 once on `auxiliary.compression.fallback_chain`, and a repeated stall (a stall-class failure already on
 the cooldown ladder) ends with the deterministic fallback summary through the same pipeline — never a
 prune committed outside the lease/fence. Compression is the sanctioned
-cache break — keep it the only one. Text that enters a summary goes through
+cache break - keep it the only default one; the opt-in identity refresh above is the only
+other allowed rebuild. Text that enters a summary goes through
 `context_compressor.py::_redact_compaction_text` (summaries persist and re-enter every later prompt).
 A reworded `SUMMARY_PREFIX` prepends the old text to `_HISTORICAL_SUMMARY_PREFIXES`
 (`session_rules/turns.py`), whose entries are never edited. Full detail:
