@@ -26,6 +26,8 @@ import hermes_yaml as yaml
 from cron import jobs as cron_jobs
 
 from utils import atomic_write_text, is_truthy_value
+from tools.skill_provenance import is_unattended_review
+from tools.skill_review_trigger import gate_evidence_for_write
 from hermes_constants import get_default_hermes_root
 from hermes_cli.config import cfg_get
 from agent.skill_utils import (
@@ -869,9 +871,30 @@ def _publish_success(action, name, result, *, file_path, absorbed_into, task_id,
         _evidence = ({"absorbed_into": absorbed_into, "archived": bool(result.get("_archived"))}
                      if action == "delete" else {})
         _evidence.update({k: v for k, v in (("session_id", session_id), ("file_path", file_path)) if v})
+        # additive `gate` sub-object: the disposition is a durable property of the landed
+        # write. Absent any gate, an unattended write is recorded as gate_bypassed.
+        with suppress(Exception):
+            _unattended = is_unattended_review() or skill_ledger.derive_actor() == "curator"
+            _gate_ev = gate_evidence_for_write(unattended=_unattended, session_id=session_id)
+            if _gate_ev is not None:
+                _evidence["gate"] = _gate_ev
+        _entry_id = None
         # A failed capture is not an empty folder: undoing such a row would delete untouched files.
         if action == "delete" or (before is not None and after is not None):
-            skill_ledger.record_mutation(action, name, before=before or [], after=after, evidence=_evidence)
+            _entry_id = skill_ledger.record_mutation(
+                action, name, before=before or [], after=after, evidence=_evidence)
+            # Downstream ledger consumer runs AFTER the append, by the returned entry id.
+            if _entry_id:
+                with suppress(Exception):
+                    review_trigger.on_landed_mutation_by_id(_entry_id)
+            else:
+                # Missing-ledger fallback: record_mutation returned None (ledger unavailable).
+                # When the review trigger is armed and the actor is unattended/curator, the
+                # recommendation is preserved through the TEMP outbox so a ledger outage never
+                # silently drops an unattended write from review. Inert when the trigger is off.
+                with suppress(Exception):
+                    review_events.on_missing_ledger(action, name, before=before, after=after,
+                                                    session_id=session_id)
     # The curator's report ran before approval. A cron failure must not replay the committed delete.
     destination = absorbed_into.strip() if isinstance(absorbed_into, str) else ""
     if action == "delete" and destination and _replaying_background_write.get():
@@ -903,14 +926,17 @@ def skill_manage(
     file_content: str | None = None, old_string: str | None = None, new_string: str | None = None,
     replace_all: bool = False, absorbed_into: str | None = None, task_id: str | None = None,
     session_id: str | None = None, operations=None, _pending: list | None = None,
-    _folders: set | None = None) -> str:
+    _folders: set | None = None, evidence=None) -> str:
     """Dispatch to the action handler -> JSON string. ``operations`` (atomic batch shape,
     see _skill_manage_batch) overrides the flat fields. A batch passes ``_pending`` to collect each
     op's ``(folder written, publish step)`` instead of publishing an edit it may still undo, and
-    ``_folders``, the only folders it can undo."""
+    ``_folders``, the only folders it can undo. ``evidence`` is the caller's structured write
+    evidence (lesson/dimension/check/marks); it rides in the pre_skill_write policy payload only
+    and is never part of the model schema."""
     if operations is not None:
         return _skill_manage_batch(
-            operations, default_name=name or None, task_id=task_id, session_id=session_id)
+            operations, default_name=name or None, task_id=task_id, session_id=session_id,
+            evidence=evidence)
     if (preflight := _background_review_preflight(action, name)) is not None:
         return json.dumps(preflight, ensure_ascii=False)
     # Approval gate: skills are too large to review inline, so they always stage regardless
@@ -929,12 +955,31 @@ def skill_manage(
     # A mutation is read-modify-write even when its action eventually delegates
     # to a helper: guards, ledger capture, patch matching, validation, rollback,
     # and the atomic replacement all belong to the same ownership window.
-    with _skill_mutation_lock(name):
-        # Ledger pre-capture: telemetry, not a gate — failures must NEVER block the mutation. delete
+    # R1: the pre_skill_write decision runs with the skill's mutation lock HELD, on the
+    # same base the handler mutates (the runtime's write_scope-inside-the-lock contract).
+    # A concurrent writer cannot change the package between an allow and the write.
+    _policy_payload = {"action": action, "name": name, **args, "task_id": task_id,
+                       "session_id": session_id, "evidence": evidence}
+    with ExitStack() as _scope_stack:
+        _scope_stack.enter_context(_skill_mutation_lock(name))
+        if _swp.governed():
+            _previews = None
+            with suppress(Exception):
+                _pre = _find_skill(name)
+                if _pre:
+                    _manifest = skill_ledger.capture_before(_pre["path"], skill=name) or []
+                    _previews = {name: {"skill_id": name, "path": str(_pre["path"]),
+                                        "before": _manifest,
+                                        "existing_files": [e.get("path") for e in _manifest]}}
+            _decision = _scope_stack.enter_context(
+                _swp.write_scope(_policy_payload, session_id=session_id, previews=_previews))
+            if not _decision.get("allowed", True):
+                return tool_error(_decision.get("reason", "Skill policy refused"), success=False)
+        # Ledger pre-capture: telemetry, not a gate - failures must NEVER block the mutation. delete
         # destroys the whole package (consolidation may have re-homed support files first), so
         # complete it from the newest curator backup or a restore is hollow.
         # Audit ledger (tracker #79686 P3): capture the pre-mutation state of the skill directory so every
-        # mutation — any actor — lands in the append-only JSONL ledger with before/after blobs.
+        # mutation - any actor - lands in the append-only JSONL ledger with before/after blobs.
         _pre = _ledger_before = None
         with suppress(Exception):
             _pre = _find_skill(name)
@@ -1070,6 +1115,9 @@ SKILL_MANAGE_SCHEMA = {
 
 # --- Registry ---
 from tools.registry import registry, tool_error
+from tools import skill_review_events as review_events
+from tools import skill_review_trigger as review_trigger
+from tools import skill_write_policy as _swp
 
 registry.register(
     name="skill_manage", toolset="skills", schema=SKILL_MANAGE_SCHEMA, emoji="📝",

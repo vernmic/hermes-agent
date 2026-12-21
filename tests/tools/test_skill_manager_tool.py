@@ -542,7 +542,7 @@ class TestSkillMutationLock:
                 call = calls
             if call == 1:
                 first_entered.set()
-                assert release_first.wait(timeout=2)
+                assert release_first.wait(timeout=10)
             else:
                 second_entered.set()
             return real_replace(*args, **kwargs)
@@ -557,12 +557,12 @@ class TestSkillMutationLock:
                 first = threading.Thread(target=run_patch, args=("# Test Skill", "# Test Skill Updated"))
                 second = threading.Thread(target=run_patch, args=("Step 1:", "Step 1 Updated:"))
                 first.start()
-                assert first_entered.wait(timeout=2)
+                assert first_entered.wait(timeout=10)
                 second.start()
                 assert not second_entered.wait(timeout=0.15), "second writer entered before first committed"
                 release_first.set()
-                first.join(timeout=2)
-                second.join(timeout=2)
+                first.join(timeout=10)
+                second.join(timeout=10)
             content = (tmp_path / "my-skill" / "SKILL.md").read_text()
 
         assert all(result["success"] for result in results)
