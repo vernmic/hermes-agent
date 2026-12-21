@@ -90,8 +90,8 @@ def prefetch_batch(manager, provider, feed, session_id, *, deadline=None, timeou
     if not structured:
         return _legacy_batch(manager, provider, result, value, box, session_id)
     candidates, shape_error = _validate_structured(value)
-    if shape_error:
-        result["error"] = box.get("error") or shape_error
+    if shape_error or not isinstance(value, dict):
+        result["error"] = box.get("error") or shape_error or "invalid_structured_response"
         return result
     result.update(
         candidates=candidates,

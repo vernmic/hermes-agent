@@ -1,3 +1,5 @@
+# health: allow FILE_LINES -- single literal DEFAULT_CONFIG table; the added one-line keys
+# sit beside their neighbours, and the table cannot be split without churn
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
