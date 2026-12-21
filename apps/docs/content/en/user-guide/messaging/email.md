@@ -149,7 +149,10 @@ Replies are sent via SMTP with proper email threading:
 - **In-Reply-To** and **References** headers maintain the thread
 - **Subject line** preserved with `Re:` prefix (no double `Re: Re:`)
 - **Message-ID** generated with the agent's domain
-- Responses are sent as plain text (UTF-8)
+- Responses are sent as plain text (UTF-8). Set `platforms.email.html_alternative: true`
+  to also attach a styled HTML alternative; the plain part stays first. The default is off.
+  The one-shot sender used for cron and other out-of-process deliveries honors the same
+  setting, so a plain reply stays plain and an opted-in reply carries the same two parts.
 
 ### File Attachments
 
