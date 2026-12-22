@@ -42,7 +42,7 @@ def test_required_consumer_capability_on_this_host(tmp_path, monkeypatch):
     root.mkdir()
     content = "---\nname: cap-skill\ndescription: Capability probe.\n---\n\n# cap\n"
     with (
-        patch("tools.skill_manager_tool.SKILLS_DIR", root),
+        patch("tools.skills_tool.SKILLS_DIR", root),
         patch("agent.skill_utils.get_all_skills_dirs", return_value=[root]),
         patch("tools.skill_manager_tool._run_write_gate", return_value=None),
         patch("tools.skill_manager_tool._record_success"),

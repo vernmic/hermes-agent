@@ -114,7 +114,7 @@ def host(tmp_path, monkeypatch):
     root.mkdir()
     native = SimpleNamespace(write_gate=smt._run_write_gate, record_success=smt._record_success)
     with (
-        patch("tools.skill_manager_tool.SKILLS_DIR", root),
+        patch("tools.skills_tool.SKILLS_DIR", root),
         patch("agent.skill_utils.get_all_skills_dirs", return_value=[root]),
         patch("tools.skill_manager_tool._run_write_gate", return_value=None),
         patch("tools.skill_manager_tool._record_success"),
@@ -333,7 +333,7 @@ def test_sole_delete_operations_shape_is_judged_once_on_the_flat_payload(host):
 
 
 def _staged_skill_records():
-    from tools import write_approval as wa
+    from approval import write_approval as wa
     return wa.list_pending(wa.SKILLS)
 
 
@@ -341,7 +341,7 @@ def test_sole_delete_native_staging_replay_and_tamper(host):
     """W02-H1 on the native path: real write-approval staging, real ``/skills approve``
     applier (``_apply_one`` -> ``apply_skill_pending``) and real success bookkeeping."""
     from hermes_cli.write_approval_commands import _apply_one
-    from tools import write_approval as wa
+    from approval import write_approval as wa
 
     host.seed()
     host.require_policy("skills:\n  write_approval: true\n")
@@ -446,7 +446,7 @@ def test_required_policy_refuses_undigested_staged_replay(host):
     ``skill_policy.required`` set, ``/skills approve`` refuses it (stage again for a fresh
     decision); without required mode legacy records replay unchanged."""
     from hermes_cli.write_approval_commands import _apply_one
-    from tools import write_approval as wa
+    from approval import write_approval as wa
 
     legacy = {"payload": {"action": "create", "name": "replayed-skill",
                           "content": skill_md("replayed-skill")}}
