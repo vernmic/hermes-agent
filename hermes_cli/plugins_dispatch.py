@@ -58,6 +58,8 @@ _HOOK_TIMEOUT_BOUNDED_HOOKS: set[str] = {
 # sequence, so a still-running callback skips that session's next command, not another session's.
 _HOOK_CALL_IDENTITY_FIELDS: dict[str, tuple[str, ...]] = {
     "pre_command": ("session_key",), "post_compaction": ("session_id",), "on_session_open": ("session_id",),
+    # One skill-policy decision per call: overlapping decisions must not share a gate key.
+    "pre_skill_batch": ("decision_id",),
 }
 
 # Policy hooks: timeout / still-running must fail closed (block the tool).

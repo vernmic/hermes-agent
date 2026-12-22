@@ -1028,6 +1028,55 @@ def _skill_batch_gate_error(kind: str, detail: str) -> Dict[str, Any]:
     return _err(f"Skill batch {kind}: {detail}")
 
 
+# Base binding: an approval covers the skill state the policy saw. The commit re-reads that
+# state under the targets' mutation locks and refuses when another write landed in between,
+# so the policy never has to run while the locks are held.
+_replay_approved_base: "_ctxvars.ContextVar[Optional[Dict[str, Optional[str]]]]" = (
+    _ctxvars.ContextVar("skill_replay_approved_base", default=None))
+
+
+def _skill_base_fingerprint(operations: List[Dict[str, Any]]) -> Dict[str, Optional[str]]:
+    """Per target skill: sha256 over every file (relative path + content digest), or None
+    when the skill does not exist yet."""
+    out: Dict[str, Optional[str]] = {}
+    for op in operations:
+        nm = op.get("name") if isinstance(op, dict) else None
+        if not isinstance(nm, str) or nm in out:
+            continue
+        found = _find_skill(nm)
+        if not found:
+            out[nm] = None
+            continue
+        root = Path(found["path"])
+        h = hashlib.sha256()
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                h.update(path.relative_to(root).as_posix().encode("utf-8", "surrogatepass") + b"\0")
+                h.update(hashlib.sha256(path.read_bytes()).digest())
+        out[nm] = h.hexdigest()
+    return out
+
+
+def _approved_base_refusal(operations: List[Dict[str, Any]],
+                           approved_base: Optional[Dict[str, Optional[str]]]) -> Optional[Dict[str, Any]]:
+    """Call with the targets' mutation locks held. None when there is no base binding or the
+    state still matches the approved base; else a refusal naming the skills that moved."""
+    if approved_base is None:
+        return None
+    try:
+        current = _skill_base_fingerprint(operations)
+    except Exception as exc:  # cannot prove the base: do not apply an approval to it
+        return _skill_batch_gate_error("base changed", f"could not re-read the approved base: {exc}")
+    moved = sorted(nm for nm in set(current) | set(approved_base)
+                   if current.get(nm) != approved_base.get(nm))
+    if not moved:
+        return None
+    return _skill_batch_gate_error(
+        "base changed",
+        f"{', '.join(moved)} changed after the policy decision; nothing was written. "
+        "Retry for a fresh decision on the current state.")
+
+
 def _gate_skill_batch(operations: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Run the whole-batch decision point. Returns ``(refusal_or_None, digest_or_None)``.
 
@@ -1076,8 +1125,18 @@ def _gate_skill_batch(operations: List[Dict[str, Any]]) -> Tuple[Optional[Dict[s
             f"required policy hook '{required_hook}' is not registered by any loaded plugin"), None
 
     try:
+        base = _skill_base_fingerprint(operations)
+    except Exception as exc:
+        logger.warning("Skill batch policy could not read the target base", exc_info=True)
+        if required_hook is None:
+            return None, None
+        return _skill_batch_gate_error(
+            "policy unavailable", f"could not read the target skills' current state: {exc}"), None
+    import uuid
+    try:
         hook_results, failed = invoke_policy_hook(
-            SKILL_BATCH_HOOK_NAME, operations=operations, payload_digest=digest)
+            SKILL_BATCH_HOOK_NAME, operations=operations, payload_digest=digest, base=base,
+            decision_id=uuid.uuid4().hex)
     except Exception as exc:
         logger.warning("Skill batch policy dispatch failed", exc_info=True)
         if required_hook is None:
@@ -1124,8 +1183,19 @@ def _gate_skill_batch(operations: List[Dict[str, Any]]) -> Tuple[Optional[Dict[s
         return _skill_batch_gate_error("policy unavailable", detail), None
 
     # Optional hook with no veto: continue unchanged (approval digest still recorded
-    # when one echoed correctly, so staging can bind it).
+    # when one echoed correctly, so staging can bind it). An approval also binds the base
+    # it was given; the caller reads it with _last_approved_base().
+    _gate_approved_base.set(base if approval is not None else None)
     return None, approval
+
+
+_gate_approved_base: "_ctxvars.ContextVar[Optional[Dict[str, Optional[str]]]]" = (
+    _ctxvars.ContextVar("skill_gate_approved_base", default=None))
+
+
+def _last_approved_base(approved_digest: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
+    """The base the approval behind *approved_digest* covered (None without an approval)."""
+    return _gate_approved_base.get() if approved_digest is not None else None
 
 
 def _verify_staged_batch_digest(payload: Dict[str, Any]) -> Optional[str]:
@@ -1189,7 +1259,7 @@ def _run_write_gate(build_staging):
                        "gist": gist, "message": decision.message}, ensure_ascii=False)
 
 
-def _apply_skill_write_gate(action, name, approved_digest=None, **payload_kwargs):
+def _apply_skill_write_gate(action, name, approved_digest=None, approved_base=None, **payload_kwargs):
     """Flat-shape gate: stage the full kwargs so approval can replay them; bypassed during replay.
     ``approved_digest`` (a payload-bound pre_skill_batch approval) rides into the staged
     record so the replay-side binding check can verify it."""
@@ -1200,6 +1270,8 @@ def _apply_skill_write_gate(action, name, approved_digest=None, **payload_kwargs
                    **{k: v for k, v in payload_kwargs.items() if v is not None}}
         if approved_digest is not None:
             payload["payload_digest"] = approved_digest
+        if approved_base is not None:
+            payload["base_fingerprint"] = approved_base
         gist_kw = {k: payload_kwargs.get(k) or ""
                    for k in ("content", "file_path", "old_string", "new_string")}
         return payload, wa.skill_gist(action, name, **gist_kw)
@@ -1233,9 +1305,12 @@ def apply_skill_pending(payload: dict[str, Any], origin: str = "foreground") -> 
     from tools.skill_provenance import BACKGROUND_REVIEW
     token = _skill_gate_bypass.set(True)
     bg_token = _replaying_background_write.set(origin == BACKGROUND_REVIEW)
+    staged_base = payload.get("base_fingerprint")
+    base_token = _replay_approved_base.set(staged_base if isinstance(staged_base, dict) else None)
     try:
         return _skill_manage_from(payload)
     finally:
+        _replay_approved_base.reset(base_token)
         _replaying_background_write.reset(bg_token)
         _skill_gate_bypass.reset(token)
 
@@ -1331,11 +1406,16 @@ def skill_manage(
             [_flat_gate_operation(action, name, args)])
         if refusal is not None:
             return json.dumps(refusal, ensure_ascii=False)
+        approved_base = _last_approved_base(approved_digest)
     else:
         approved_digest = None
+        # A top-level replay re-checks the base its staged approval covered; per-op calls
+        # inside a batch see None here because the batch already checked under its locks.
+        approved_base = _replay_approved_base.get()
     # Approval gate: skills are too large to review inline, so they always stage regardless
     # of origin; bypassed when replaying an approved staged write.
-    if (gate_result := _apply_skill_write_gate(action, name, approved_digest, **args)) is not None:
+    if (gate_result := _apply_skill_write_gate(action, name, approved_digest, approved_base,
+                                               **args)) is not None:
         return gate_result
     if (shape_err := _op_shape_error(action, args)) is not None:
         return tool_error(shape_err, success=False)
@@ -1349,6 +1429,8 @@ def skill_manage(
     # and the atomic replacement all belong to the same ownership window.
     post_event = None
     with _skill_mutation_lock(name):
+        if (moved := _approved_base_refusal([{"name": name}], approved_base)) is not None:
+            return json.dumps(moved, ensure_ascii=False)
         # Ledger pre-capture: telemetry, not a gate — failures must NEVER block the mutation. delete
         # destroys the whole package (consolidation may have re-homed support files first), so
         # complete it from the newest curator backup or a restore is hollow.

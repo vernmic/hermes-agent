@@ -243,6 +243,11 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
     names, err = _validate_batch_ops(operations, default_name, tool_error)
     if err is not None:
         return err
+    # Resolve each op's effective skill name once (its own, else the call's top-level default)
+    # and use the same named operations for the policy, the staged record and the replay, so
+    # every identity execution touches is one the policy judged.
+    operations = [dict(op, name=names[i]) for i, op in enumerate(operations)]
+    approved_base = _smt._replay_approved_base.get()  # a top-level replay's staged base
     if not _smt._skill_gate_bypass.get():
         # Whole-batch decision point (contract 1&2, vernmic 2026-10-08): one
         # pre_skill_batch dispatch sees every operation together — before the write
@@ -253,6 +258,7 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         refusal, approved_digest = _smt._gate_skill_batch(operations)
         if refusal is not None:
             return json.dumps(refusal, ensure_ascii=False)
+        approved_base = _smt._last_approved_base(approved_digest)
         # Approval gate for the WHOLE batch as one pending write.
         def _staging(wa):
             acts = ", ".join(op["action"] for op in operations)
@@ -263,6 +269,8 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
                 # policy approved; replay re-verifies it, so a modified/subset batch can
                 # never reuse this approval.
                 payload["payload_digest"] = approved_digest
+            if approved_base is not None:
+                payload["base_fingerprint"] = approved_base
             return payload, gist
         staged = _smt._run_write_gate(_staging)
         if staged is not None:
@@ -271,6 +279,8 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
     # skill_manage() calls re-enter them. Without the outer fence a concurrent writer landing
     # between the snapshot and a rollback would be silently reverted.
     with _smt._skill_mutation_locks(names):
+        if (moved := _smt._approved_base_refusal(operations, approved_base)) is not None:
+            return json.dumps(moved, ensure_ascii=False)
         snap_root = Path(tempfile.mkdtemp(prefix="skill_batch_"))
         create_targets = {names[i]: _smt._resolve_skill_dir(names[i], op.get("category"))
                           for i, op in enumerate(operations) if op.get("action") == "create"}
@@ -285,6 +295,7 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         failure = None
         post_events = []
         gate_token = _smt._skill_gate_bypass.set(True)
+        base_token = _smt._replay_approved_base.set(None)  # checked once above, not per op
         batch_size_token = _smt._skill_hook_batch_size.set(len(operations))
         post_token = _smt._skill_post_hook_buffer.set(post_events)
         try:
@@ -317,6 +328,7 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         finally:
             _smt._skill_post_hook_buffer.reset(post_token)
             _smt._skill_hook_batch_size.reset(batch_size_token)
+            _smt._replay_approved_base.reset(base_token)
             _smt._skill_gate_bypass.reset(gate_token)
             if rollback_failed:
                 # Keep the snapshots so the operator can still recover by hand.

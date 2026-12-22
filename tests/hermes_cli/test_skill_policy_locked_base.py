@@ -141,3 +141,41 @@ def test_overlapping_decisions_are_both_decided(host):
     assert all(r.get("success") for r in results.values()), (
         f"an overlapping skill write was refused instead of decided: {results}")
     assert len(consumer.windows) == 2
+
+
+def test_staged_approval_replays_only_onto_the_base_it_covered(host):
+    """Real write-approval staging and ``/skills approve`` replay: the staged record carries
+    the approved base, and a replay after another write moved the skill is refused."""
+    from unittest.mock import patch
+
+    from approval import write_approval as wa
+    from hermes_cli.write_approval_commands import _apply_one
+
+    host.seed()
+    host.require_policy("skills:\n  write_approval: true\n")
+    consumer = host.install(SyntheticConsumer(host.root))
+    ops = [{"name": "probe-skill", "action": "write_file", "file_path": "references/s.md",
+            "file_content": "staged"}]
+    with patch.object(host.smt, "_run_write_gate", host.native.write_gate), \
+            patch.object(host.smt, "_record_success", host.native.record_success):
+        first = json.loads(host.smt.skill_manage(action="", name="", operations=ops))
+        assert first.get("staged") is True, first
+        (rec,) = wa.list_pending(wa.SKILLS)
+        assert rec["payload"].get("base_fingerprint"), rec["payload"]
+
+        # Another approved write lands while the record waits for a human.
+        with host.smt._skill_mutation_lock("probe-skill"):
+            assert host.smt._patch_skill("probe-skill", "Do the thing.", "Moved on.")["success"]
+
+        ok, error, _ = _apply_one(wa.SKILLS, rec, None)
+        assert not ok and "base changed" in error, error
+        assert not (host.root / "probe-skill" / "references" / "s.md").exists()
+
+        # Re-staged on the current base, the same change replays.
+        again = json.loads(host.smt.skill_manage(action="", name="", operations=ops))
+        assert again.get("staged") is True, again
+        fresh = [r for r in wa.list_pending(wa.SKILLS) if r["id"] != rec["id"]]
+        ok, error, _ = _apply_one(wa.SKILLS, fresh[-1], None)
+        assert ok, error
+    assert (host.root / "probe-skill" / "references" / "s.md").read_text(encoding="utf-8") == "staged"
+    assert len(consumer.calls) == 2  # one decision per staging; replay never re-asks
