@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "candidate": "cand-example-1",
+  "nodes": [
+    {"id": "req-outcome", "type": "requirement", "label": "Deliver the requested outcome with recorded evidence"},
+    {"id": "req-review", "type": "requirement", "label": "Independent review covers the frozen candidate"},
+    {"id": "task-spec", "type": "task", "label": "Specify the smallest sufficient change"},
+    {"id": "task-build", "type": "task", "label": "Implement the candidate"},
+    {"id": "task-handoff", "type": "task", "label": "Manual handoff copy"},
+    {"id": "task-review", "type": "task", "label": "Independent review"},
+    {"id": "task-deliver", "type": "task", "label": "Integrate and deliver"}
+  ],
+  "edges": [
+    {"id": "dep-build-spec", "type": "depends_on", "from": "task-build", "to": "task-spec"},
+    {"id": "dep-handoff-build", "type": "depends_on", "from": "task-handoff", "to": "task-build"},
+    {"id": "dep-handoff-spec", "type": "depends_on", "from": "task-handoff", "to": "task-spec"},
+    {"id": "dep-review-handoff", "type": "depends_on", "from": "task-review", "to": "task-handoff"},
+    {"id": "review-build", "type": "review", "from": "task-review", "to": "task-build"},
+    {"id": "dep-deliver-review", "type": "depends_on", "from": "task-deliver", "to": "task-review"}
+  ],
+  "evaluations": [
+    {
+      "id": "eval-outcome-mismatch",
+      "requirement": "req-outcome",
+      "candidate": "cand-example-0",
+      "verdict": "accepted",
+      "evidence": ["Earlier candidate log from a different revision"]
+    },
+    {
+      "id": "eval-review-no-evidence",
+      "requirement": "req-review",
+      "candidate": "cand-example-1",
+      "verdict": "accepted",
+      "evidence": []
+    },
+    {
+      "id": "eval-outcome-rejected",
+      "requirement": "req-outcome",
+      "candidate": "cand-example-1",
+      "verdict": "rejected",
+      "evidence": ["Focused check failed on the current candidate"]
+    }
+  ]
+}
