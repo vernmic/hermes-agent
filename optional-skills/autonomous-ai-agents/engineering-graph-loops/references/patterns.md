@@ -14,6 +14,26 @@ private deployment details stay in workspace receipts, not in this skill.
 | Evaluation and monitoring | Same mirror, chapter 19 | Separate mechanical checks from semantic judgments; record positive evidence and unmet criteria; require accepted verdict + evidence + candidate match for coverage | A reported success is not measured; a scalar score is not requirement coverage |
 | Resource-aware optimization | Same mirror, chapter 16 | Smallest sufficient plan, bounded neighborhoods and traversal limits, short checks for small reversible work, no extra model calls for deterministic decisions | Lower edge count alone is not success; preserve behavior, bindings, and observable contracts |
 
+## Where feedback changes the next action
+
+Three adaptations from the same book can be applied independently.
+
+- **Learning and adaptation (chapter 9, SICA).** Keep the failed example,
+  previous candidate and result. Change one cause. Replay that case and a
+  neighboring success. Keep the baseline if the benefit disappears or breaks
+  the neighbor. Test generalization on an independent case before promoting
+  a lesson. Preserve the losing result so a later agent can avoid repeating it.
+- **Goal monitoring (chapter 11, caveats).** Before implementation, name the
+  observable outcome and a counterexample the test must catch. At review,
+  compare the same candidate with that outcome at the consumer boundary.
+  The author can fix a failure. A separate reviewer judges disputed evidence.
+  Reopen the plan when passing component tests still miss the end goal.
+- **Human oversight (chapter 13).** Resolve reversible implementation choices
+  within scope. When authority, intent or an irreversible effect is unclear,
+  freeze that branch. Send the decision owner the choices, evidence, preferred
+  option and cost of waiting. Continue independent work. Resume only the
+  authorized branch after checking the answer still fits the current revision.
+
 ## Atlas teaching code
 
 The inspected "Hands-On AI Agents: 2026 Guide" companion at pinned commit

@@ -1,7 +1,7 @@
 ---
 name: jev-route-contracts
-description: Bind decision calls to verified route contracts.
-version: 1.0.0
+description: Check Jev request limits, identity and failure handling.
+version: 1.1.0
 author: Vern (vernmic) + Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,35 +13,34 @@ metadata:
 
 # Jev Route Contracts Skill
 
-Apply the P01 contract to the current authorized work. This is an additive role skill; loading it grants no API, file, board, deployment or memory-write authority.
+Bind an integration to the actual decision endpoint and response shape. Design the check from recorded fixtures before any live use.
 
 ## When to Use
 
-Designing or changing a Jev API/client boundary, route, request envelope or error policy.
+A client, route, alias or envelope changes. Use question design for a labeling issue with an unchanged envelope.
 
 ## Prerequisites
 
-Read `references/contract.md` only when this pillar answers the active decision. If a source bundle is attached, select relevant headings from `references/source-index.json` and use `read_file` for those line ranges in `references/pillar-source.md`; do not preload the complete pillar or follow unchosen branches. Keep source revision/status, inspected scope and missing evidence explicit. Verify current capabilities before a live integration.
+Read the P01 working rules in `references/contract.md`. For a disputed detail, select the relevant heading in the attached `references/source-index.json` and use `read_file` on that range of `references/pillar-source.md`. If unavailable, mark that source gap.
 
 ## How to Run
 
-Apply the contract within the existing assignment. Use `terminal` for exact computations and existing approved clients; no new endpoint, provider or threshold is configured by this skill.
+Work offline with the current assignment and a versioned example. Use `terminal` for exact checks. A live action needs a verified capability and existing authority.
 
 ## Quick Reference
 
-P0 recovers the process. P01 owns route contracts; P02 questions; P03 failure mechanisms; P04 evidence extraction; P05 state; P06 acceptance; P07 graph reconciliation; P08 composition. Load only the pillar needed for the current decision.
+An adapter returns HTTP 200 but omits one decision. Hold the dependent action and retain the missing key. Do not retry ambiguous work blindly.
 
 ## Procedure
 
-1. Name the current decision, input/source identity, consumer and role owner.
-2. Read the working contract and relevant attached source sections; preserve unresolved or conflicting evidence.
-3. Apply it to a concrete artifact in the authorized scope. Separate exact code-computable facts, Jev decisions and generative reasoning.
-4. Record the result, source/candidate binding, unmet criteria and next owner. Reuse the current assignment's budget and stop conditions.
+1. Compare a sanitized known request and reply with the proposed serializer. Record route and resolved engine version.
+2. Measure the serialized payload and check response keys, primitive types and limits. Separate permanent rejection from an unknown outcome.
+3. Give the Integrator a compatibility table and the first unsupported operation.
 
 ## Pitfalls
 
-Do not turn the research into an already-qualified runtime claim. Do not invoke every pillar or add a model call for deterministic work. Route/model limits and thresholds require current evidence; a schema-valid answer is not a correct decision.
+Keep unverified research assumptions out of runtime decisions. A missing capability leaves a proposal for the owner. Never substitute an invented result or bypass a gate.
 
 ## Verification
 
-The artifact answers the named decision, preserves source limits and shows the relevant contract applied. Record missing evidence or a blocker honestly; this skill's presence or a high score does not establish acceptance.
+The fixture accepts a complete envelope and blocks a missing decision or unexpected version before any effect.

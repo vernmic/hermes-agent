@@ -1,7 +1,7 @@
 ---
 name: jev-failure-analysis
-description: Check decision questions for known failure mechanisms.
-version: 1.0.0
+description: Isolate why a bounded Jev decision went wrong.
+version: 1.1.0
 author: Vern (vernmic) + Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,35 +13,34 @@ metadata:
 
 # Jev Failure Analysis Skill
 
-Apply the P03 contract to the current authorized work. This is an additive role skill; loading it grants no API, file, board, deployment or memory-write authority.
+Explain a wrong or unstable judgment by changing one input at a time. Keep a correct neighbor as a regression witness.
 
 ## When to Use
 
-Before approving a Jev question design, or diagnosing inconsistent or wrong structured decisions.
+A decision disagrees with a labeled case. Resolve parsing or transport failures at the client first.
 
 ## Prerequisites
 
-Read `references/contract.md` only when this pillar answers the active decision. If a source bundle is attached, select relevant headings from `references/source-index.json` and use `read_file` for those line ranges in `references/pillar-source.md`; do not preload the complete pillar or follow unchosen branches. Keep source revision/status, inspected scope and missing evidence explicit. Verify current capabilities before a live integration.
+Read the P03 working rules in `references/contract.md`. For a disputed detail, select the relevant heading in the attached `references/source-index.json` and use `read_file` on that range of `references/pillar-source.md`. If unavailable, mark that source gap.
 
 ## How to Run
 
-Apply the contract within the existing assignment. Use `terminal` for exact computations and existing approved clients; no new endpoint, provider or threshold is configured by this skill.
+Work offline with the current assignment and a versioned example. Use `terminal` for exact checks. A live action needs a verified capability and existing authority.
 
 ## Quick Reference
 
-P0 recovers the process. P01 owns route contracts; P02 questions; P03 failure mechanisms; P04 evidence extraction; P05 state; P06 acceptance; P07 graph reconciliation; P08 composition. Load only the pillar needed for the current decision.
+A valid refusal is routed as success. First compare literal policy terms against a negated question, then test whether option order changes the outcome.
 
 ## Procedure
 
-1. Name the current decision, input/source identity, consumer and role owner.
-2. Read the working contract and relevant attached source sections; preserve unresolved or conflicting evidence.
-3. Apply it to a concrete artifact in the authorized scope. Separate exact code-computable facts, Jev decisions and generative reasoning.
-4. Record the result, source/candidate binding, unmet criteria and next owner. Reuse the current assignment's budget and stop conditions.
+1. Freeze the failing question, engine identity, options and exact input. Identify what evidence was available at decision time.
+2. Vary one suspected factor such as polarity, irrelevant history or option order. Hold other factors fixed.
+3. Give the owner a minimal pair and the next discriminating test. Mark unrun comparisons as hypotheses.
 
 ## Pitfalls
 
-Do not turn the research into an already-qualified runtime claim. Do not invoke every pillar or add a model call for deterministic work. Route/model limits and thresholds require current evidence; a schema-valid answer is not a correct decision.
+Keep unverified research assumptions out of runtime decisions. A missing capability leaves a proposal for the owner. Never substitute an invented result or bypass a gate.
 
 ## Verification
 
-The artifact answers the named decision, preserves source limits and shows the relevant contract applied. Record missing evidence or a blocker honestly; this skill's presence or a high score does not establish acceptance.
+The report distinguishes an input defect, a question defect and a client bug, or explicitly states what still separates them.

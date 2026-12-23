@@ -45,9 +45,9 @@ stateDiagram-v2
 
 ## Deliverable revision
 
-Owner: Engineer revises the frozen candidate; Reviewer judges the same
-candidate; Integrator serializes accepted integration; Director handles
-scope/outcome changes.
+Engineer creates a new revision from the frozen base. Reviewer judges the new
+frozen revision. Integrator serializes accepted work. Director handles changes
+to the outcome or scope.
 Entry: frozen candidate plus actionable finding or unmet evaluation.
 Exit: accepted candidate with recorded coverage, or a specific blocker after
 the rework limit.
@@ -64,14 +64,16 @@ stateDiagram-v2
   [*] --> Findings
   Findings --> Revise: finding or unmet criterion
   Revise --> Mechanical
-  Mechanical --> Revise: deterministic failure
+  Mechanical --> Revise: failure with budget and a new repair
+  Mechanical --> Blocker: stalled or budget spent
   Mechanical --> Semantic: checks pass
   Semantic --> Accepted: accepted + evidence + candidate match
   Semantic --> Revise: unmet criterion or new evidence
   Semantic --> Blocker: same material finding twice without new evidence or rework limit reached
   Accepted --> Integrate
   Integrate --> [*]: aggregate checks pass and whole outcome holds
-  Integrate --> Findings: integration finding on new candidate
+  Integrate --> Findings: new finding within the same budget
+  Integrate --> Blocker: stalled or budget spent
   Blocker --> [*]
 ~~~
 
@@ -107,6 +109,8 @@ stateDiagram-v2
   Eval --> Rejected: unmet criterion, regression, or score-only claim
   Governance --> Promoted: existing governance accepts
   Governance --> Rejected: governance rejects
+  Governance --> Held: gate unavailable or capture uncertain
+  Held --> [*]: proposal returned to owner
   Promoted --> [*]
   Rejected --> [*]
 ~~~
@@ -115,29 +119,38 @@ stateDiagram-v2
 - Reuse existing skill-write/GEPA governance; a scalar score is not requirement
   coverage, and reported success is not measured evidence.
 
-## Simpler path for `templates/example.json`
+## One edge to inspect in `templates/example.json`
 
-The before graph has an avoidable manual handoff plus a transitive dependency,
-while both requirement evaluations fail coverage rules.
-
-~~~mermaid
-flowchart LR
-  spec["task-spec"] --> build["task-build"] --> handoff["task-handoff"] --> review["task-review"] --> deliver["task-deliver"]
-  handoff -->|"depends_on (redundant)"| spec
-  review ==>|"review (protected)"| build
-~~~
-
-Proposed simpler path, after the owner verifies required behavior, source and
-candidate bindings, and observable contracts:
+Scheduling arrows point from dependent to prerequisite. The protected review
+link identifies what gets reviewed. Thin dotted links assign intended work.
 
 ~~~mermaid
 flowchart LR
-  spec["task-spec"] --> build["task-build"] --> review["task-review"] --> deliver["task-deliver"]
-  review ==>|"review (protected, unchanged)"| build
+  D[task-deliver] --> R[task-review] --> H[task-handoff] --> B[task-build] --> S[task-spec]
+  H -->|dep-handoff-spec| S
+  R ==>|review| B
+  B -.->|satisfies| O[req-outcome]
+  R -.->|satisfies| V[req-review]
 ~~~
 
-The handoff node and ordinary dependency are candidates for removal only
-because an alternative dependency path connects the remaining steps; the
-protected review edge stays intact. Both requirements still need an accepted,
-evidenced evaluation for the current candidate. Lower edge count alone is not
-success.
+The only shortcut suggested is removing `dep-handoff-spec`. First confirm that
+the direct dependency carries no unique condition. The handoff still depends
+on the spec via the build. The resulting schedule keeps every node.
+
+~~~mermaid
+flowchart LR
+  D[task-deliver] --> R[task-review] --> H[task-handoff] --> B[task-build] --> S[task-spec]
+  R ==>|review| B
+  B -.->|satisfies| O[req-outcome]
+  R -.->|satisfies| V[req-review]
+~~~
+
+Removing the handoff itself would break ordering. A separate redesign would
+need a replacement scheduling edge and evidence that the reviewer receives
+the same frozen artifact, permissions and trace. The helper proves none of
+those conditions. Keep both requirements open until their evidence clears.
+
+At depth one, focusing on `task-build` shows the rejected outcome. One
+requirement lies outside the walk. Focusing on `req-review` instead exposes
+its assigned reviewer and missing evidence. Run full analysis before closing.
+A `satisfies` link assigns work and never certifies delivery.

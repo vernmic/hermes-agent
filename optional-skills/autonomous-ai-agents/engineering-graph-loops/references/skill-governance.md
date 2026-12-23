@@ -40,6 +40,21 @@ unattended-review/curator actors. It is not a filesystem sandbox or a guarantee
 that every possible file-write tool is mediated. Keep the role boundary explicit
 and verify actual callbacks/settings before claiming runtime enforcement.
 
+## When a role cannot promote
+
+Keep improving the deliverable. Send the skill proposal through the current
+assignment handoff. Attach the base revision, smallest proposed change, failed
+case, neighboring success, measured difference and the gate disposition.
+The Director identifies the existing authorized maintainer. The Reviewer
+checks the evidence independently. Only a qualified promoter may reconsider
+the proposal against the then-current base. A change of base requires a new
+decision. A different role cannot override the refusal.
+
+Distinguish **proposed**, **capture confirmed** (matching record ID or
+receipt), **reviewed** and **promoted**. A request to capture can fail. If
+there is no receipt, say capture unverified and preserve the proposal with
+the project. Do not claim it entered a queue or repeatedly submit it.
+
 ## Review, promotion and rollback
 
 Evaluate the actual candidate against the stated benefit and relevant regressions;

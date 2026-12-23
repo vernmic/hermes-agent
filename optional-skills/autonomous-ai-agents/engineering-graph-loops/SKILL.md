@@ -1,7 +1,7 @@
 ---
 name: engineering-graph-loops
 description: Plan and check engineering task graphs and feedback loops.
-version: 1.0.0
+version: 1.1.0
 author: Vern (vernmic) + Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -64,7 +64,7 @@ structured errors on stdout.
 | `references/evaluations.md` | Role-specific questions at the right moments, mechanical vs semantic checks, proportionality, rework/stop rules |
 | `references/patterns.md` | Source map for roles, routing, planning, collaboration, memory, recovery, reflection, evaluation, resource optimization, and cautions |
 | `scripts/graph_review.py` | Read-only CLI: validate, bounded neighborhood, dependency cycles, requirement/evaluation gaps, redundant ordinary dependency candidates, Mermaid output |
-| `templates/example.json` | Generic before graph with an avoidable handoff/dependency and incomplete requirement evidence |
+| `templates/example.json` | Generic before graph with one redundant dependency and incomplete requirement evidence |
 
 ## Procedure
 
@@ -83,6 +83,11 @@ a short outcome/check record without constructing a graph.
    `analyze` (optionally with `--focus` and bounded `--depth`/`--max-nodes`).
    A focused slice cannot establish whole-project coverage; inspect the full
    relevant graph before claiming overall requirement completeness.
+   Link a task or deliverable to its requirement with `satisfies`. Check
+   `unassigned_requirements` across the entire input, then compare
+   `counts.requirements` with `scope.requirements_outside`. Zero inspected means
+   no coverage assessment. Follow `satisfies` in either direction within the
+   walk limits. Only `depends_on` controls scheduling.
    Inspect dependency cycles (scheduling only), requirement/evaluation gaps,
    and redundant ordinary dependency candidates. Read the reported scope,
    limits, and truncation flag rather than assuming full coverage. Done when
@@ -93,16 +98,12 @@ a short outcome/check record without constructing a graph.
    rework passes; after the same material finding twice without new evidence,
    stop and return a specific blocker. Record both positive evidence and unmet
    criteria, bind evidence to the candidate, and spend no extra model call on a
-   deterministic decision. Done when an accepted evaluation with evidence and
-   candidate match is recorded, or a specific blocker is returned.
-For any shared-skill creation or revision, first read
-   `references/skill-governance.md`; output revision is not permission to rewrite
-   the instructions governing future tasks.
-
-4. **Promote improvements separately.** A shared skill, tool, or check change
-   is a separate evaluated candidate, not live self-rewriting. Reuse existing
-   skill-write/GEPA governance; add no learner or scheduler. Done when the
-   separate candidate is accepted or rejected/no-change is recorded.
+   deterministic decision. A current rejection blocks coverage even alongside
+   an evidenced acceptance. Inspect `conflicting_acceptances` and the rejection,
+   resolve the disagreement on a frozen candidate or return a specific blocker.
+4. **Promote improvements separately.** For any shared-skill creation or
+   revision, first read `references/skill-governance.md`. Reuse the existing
+   promotion process. Keep accepted, rejected and blocked proposals distinct.
 
 ## Pitfalls
 

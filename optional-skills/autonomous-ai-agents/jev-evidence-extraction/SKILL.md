@@ -1,7 +1,7 @@
 ---
 name: jev-evidence-extraction
-description: Extract source-bound evidence through bounded selection.
-version: 1.0.0
+description: Locate exact claim spans and their qualifying text.
+version: 1.1.0
 author: Vern (vernmic) + Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,35 +13,34 @@ metadata:
 
 # Jev Evidence Extraction Skill
 
-Apply the P04 contract to the current authorized work. This is an additive role skill; loading it grants no API, file, board, deployment or memory-write authority.
+Prepare bounded evidence choices for a disputed claim. Keep the original text and its location together.
 
 ## When to Use
 
-Preparing documentary evidence or claims for design, evaluation or graph reconciliation.
+A review requires exact spans from a release note, specification or table. Use context preparation when spans are already known.
 
 ## Prerequisites
 
-Read `references/contract.md` only when this pillar answers the active decision. If a source bundle is attached, select relevant headings from `references/source-index.json` and use `read_file` for those line ranges in `references/pillar-source.md`; do not preload the complete pillar or follow unchosen branches. Keep source revision/status, inspected scope and missing evidence explicit. Verify current capabilities before a live integration.
+Read the P04 working rules in `references/contract.md`. For a disputed detail, select the relevant heading in the attached `references/source-index.json` and use `read_file` on that range of `references/pillar-source.md`. If unavailable, mark that source gap.
 
 ## How to Run
 
-Apply the contract within the existing assignment. Use `terminal` for exact computations and existing approved clients; no new endpoint, provider or threshold is configured by this skill.
+Work offline with the current assignment and a versioned example. Use `terminal` for exact checks. A live action needs a verified capability and existing authority.
 
 ## Quick Reference
 
-P0 recovers the process. P01 owns route contracts; P02 questions; P03 failure mechanisms; P04 evidence extraction; P05 state; P06 acceptance; P07 graph reconciliation; P08 composition. Load only the pillar needed for the current decision.
+A release note says a feature works only on fresh installs. Selecting the feature sentence alone would lose the upgrade exception.
 
 ## Procedure
 
-1. Name the current decision, input/source identity, consumer and role owner.
-2. Read the working contract and relevant attached source sections; preserve unresolved or conflicting evidence.
-3. Apply it to a concrete artifact in the authorized scope. Separate exact code-computable facts, Jev decisions and generative reasoning.
-4. Record the result, source/candidate binding, unmet criteria and next owner. Reuse the current assignment's budget and stop conditions.
+1. Anchor the revision. Split the source into addressable fragments with stable offsets and retain neighboring conditions.
+2. Build a candidate list with an unresolved exit. Let a bounded choice select identifiers only. Copy source bytes in code.
+3. Return each quotation with locator, qualifying spans, omissions and the question it can settle.
 
 ## Pitfalls
 
-Do not turn the research into an already-qualified runtime claim. Do not invoke every pillar or add a model call for deterministic work. Route/model limits and thresholds require current evidence; a schema-valid answer is not a correct decision.
+Keep unverified research assumptions out of runtime decisions. A missing capability leaves a proposal for the owner. Never substitute an invented result or bypass a gate.
 
 ## Verification
 
-The artifact answers the named decision, preserves source limits and shows the relevant contract applied. Record missing evidence or a blocker honestly; this skill's presence or a high score does not establish acceptance.
+Every span reconstructs from the frozen source. Ambiguous boundaries or missing qualifiers keep the claim open.

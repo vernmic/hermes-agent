@@ -335,3 +335,57 @@ def test_non_string_enum_values_return_validation_errors(field):
     else:
         graph["evaluations"][0]["verdict"] = []
     assert graph_review.validate_graph(graph)
+
+
+def test_focus_traces_work_to_requirements_without_creating_schedule_edges():
+    graph = make_graph(
+        [node("build"), node("ship", "deliverable"), node("r", "requirement"),
+         node("orphan", "requirement")],
+        [edge("work", "satisfies", "build", "r"), edge("result", "satisfies", "ship", "r")],
+    )
+    report = graph_review.analyze_graph(graph, focus="build")
+    assert [gap["requirement"] for gap in report["requirement_gaps"]] == ["r"]
+    assert report["scope"]["requirements_outside"] == 1
+    assert report["unassigned_requirements"] == ["orphan"]
+    assert report["neighborhood"]["dependencies"] == []
+    assert report["redundant_dependencies"] == []
+    reverse = graph_review.analyze_graph(graph, focus="r")
+    assert set(reverse["neighborhood"]["nodes"]) == {"build", "ship", "r"}
+    bounded = graph_review.analyze_graph(graph, focus="build", max_nodes=1)
+    assert bounded["scope"]["truncated"]
+    assert bounded["scope"]["requirements_outside"] == 2
+    assert bounded["counts"]["requirements"] == 0
+    graph["edges"][0].update({"from": "r", "to": "build"})
+    assert graph_review.validate_graph(graph)
+
+
+def test_current_rejection_blocks_coverage_in_either_order_but_old_one_does_not():
+    reject = evaluation("fail", "r", verdict="rejected")
+    graph = make_graph([node("r", "requirement")], [],
+                       [evaluation("pass", "r"), reject])
+    for _ in range(2):
+        report = graph_review.analyze_graph(graph)
+        assert not report["covered_requirements"]
+        assert report["requirement_gaps"][0]["conflicting_acceptances"] == ["pass"]
+        graph["evaluations"].reverse()
+    graph["nodes"][0]["covered"] = True
+    assert any("false coverage" in e for e in graph_review.validate_graph(graph))
+    reject["candidate"] = "older"
+    assert graph_review.validate_graph(graph) == []
+
+
+def test_schema_version_must_be_explicit_integer_one():
+    graph = make_graph([node("a")])
+    del graph["schema_version"]
+    assert graph_review.validate_graph(graph)
+    for version in (True, 1.0):
+        graph["schema_version"] = version
+        assert graph_review.validate_graph(graph)
+
+
+def test_example_focus_does_not_hide_missing_evidence():
+    report = graph_review.analyze_graph(json.loads(EXAMPLE.read_text(encoding="utf-8")),
+                                        focus="task-build")
+    assert {gap["requirement"] for gap in report["requirement_gaps"]} == {"req-outcome"}
+    assert report["scope"]["requirements_outside"] == 1
+    assert report["unassigned_requirements"] == []

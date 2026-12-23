@@ -1,7 +1,7 @@
 ---
 name: jev-evaluation-policy
-description: Evaluate uncertainty and calibrate acceptance decisions.
-version: 1.0.0
+description: Test Jev acceptance rules on held-out decisions.
+version: 1.1.0
 author: Vern (vernmic) + Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,35 +13,34 @@ metadata:
 
 # Jev Evaluation Policy Skill
 
-Apply the P06 contract to the current authorized work. This is an additive role skill; loading it grants no API, file, board, deployment or memory-write authority.
+Judge whether a bounded decision is reliable enough for its proposed use. Keep consequential errors visible alongside coverage.
 
 ## When to Use
 
-Defining or reviewing when a structured decision can accept, abstain or escalate.
+A question, model, route or proposed threshold changes. Ordinary unit-test pass counts do not calibrate a decision policy.
 
 ## Prerequisites
 
-Read `references/contract.md` only when this pillar answers the active decision. If a source bundle is attached, select relevant headings from `references/source-index.json` and use `read_file` for those line ranges in `references/pillar-source.md`; do not preload the complete pillar or follow unchosen branches. Keep source revision/status, inspected scope and missing evidence explicit. Verify current capabilities before a live integration.
+Read the P06 working rules in `references/contract.md`. For a disputed detail, select the relevant heading in the attached `references/source-index.json` and use `read_file` on that range of `references/pillar-source.md`. If unavailable, mark that source gap.
 
 ## How to Run
 
-Apply the contract within the existing assignment. Use `terminal` for exact computations and existing approved clients; no new endpoint, provider or threshold is configured by this skill.
+Work offline with the current assignment and a versioned example. Use `terminal` for exact checks. A live action needs a verified capability and existing authority.
 
 ## Quick Reference
 
-P0 recovers the process. P01 owns route contracts; P02 questions; P03 failure mechanisms; P04 evidence extraction; P05 state; P06 acceptance; P07 graph reconciliation; P08 composition. Load only the pillar needed for the current decision.
+A rule accepts one easy case and abstains on nine. Show one of ten covered and nine needing another path even if the accepted answer is correct.
 
 ## Procedure
 
-1. Name the current decision, input/source identity, consumer and role owner.
-2. Read the working contract and relevant attached source sections; preserve unresolved or conflicting evidence.
-3. Apply it to a concrete artifact in the authorized scope. Separate exact code-computable facts, Jev decisions and generative reasoning.
-4. Record the result, source/candidate binding, unmet criteria and next owner. Reuse the current assignment's budget and stop conditions.
+1. Define the costliest wrong acceptance and the fallback for abstention. Freeze labels before examining the candidate.
+2. Separate tuning cases from independent cases by origin. Test ties, malformed answers, missing evidence and unsupported inputs.
+3. Report counts of correct and incorrect acceptances, refusals and abstentions by case type with denominators. Preserve hard vetoes.
 
 ## Pitfalls
 
-Do not turn the research into an already-qualified runtime claim. Do not invoke every pillar or add a model call for deterministic work. Route/model limits and thresholds require current evidence; a schema-valid answer is not a correct decision.
+Keep unverified research assumptions out of runtime decisions. A missing capability leaves a proposal for the owner. Never substitute an invented result or bypass a gate.
 
 ## Verification
 
-The artifact answers the named decision, preserves source limits and shows the relevant contract applied. Record missing evidence or a blocker honestly; this skill's presence or a high score does not establish acceptance.
+The owner can inspect each false acceptance and the unserved cases. With no independent sample, report the evidence gap.

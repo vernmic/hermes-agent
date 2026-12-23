@@ -25,11 +25,13 @@ JSON contract (schema_version 1; all top-level fields required):
 
 Node types: requirement, task, decision, deliverable.
 Edge types: depends_on (ordinary scheduling dependency, directed dependent ->
-prerequisite); feedback (typed feedback, may cycle); safety, review,
+prerequisite); satisfies (task or deliverable -> requirement, planned work only);
+feedback (typed feedback, may cycle); safety, review,
 authorization, evaluation (protected, never proposed for removal).
 `covered` is optional on requirements only; true is rejected as false coverage
-unless an accepted evaluation with non-empty evidence for `candidate` exists.
-A focused neighborhood follows depends_on in both directions up to `depth`,
+unless an evidenced acceptance exists and the candidate has no rejection
+for that requirement. Unassigned requirements are always graph-wide.
+Focus follows depends_on and satisfies in both directions up to `depth`,
 bounded by `max_nodes`; output states scope/limits and any truncation. One JSON
 file in, stdout only: no writes, model, network, subprocess or bank calls.
 Suggestions never mutate the graph and never assert shortest path is best.
@@ -47,8 +49,9 @@ SCHEMA_VERSION = 1
 NODE_TYPES = frozenset({"requirement", "task", "decision", "deliverable"})
 DEPENDENCY = "depends_on"
 FEEDBACK = "feedback"
+SATISFIES = "satisfies"
 PROTECTED_EDGE_TYPES = frozenset({"safety", "review", "authorization", "evaluation"})
-EDGE_TYPES = frozenset({DEPENDENCY, FEEDBACK, *PROTECTED_EDGE_TYPES})
+EDGE_TYPES = frozenset({DEPENDENCY, SATISFIES, FEEDBACK, *PROTECTED_EDGE_TYPES})
 VERDICTS = frozenset({"accepted", "rejected", "pending"})
 MAX_GRAPH_NODES = 500
 MAX_GRAPH_EDGES = 2000
@@ -125,6 +128,11 @@ def _validate_edges(data: dict, nodes: dict[str, dict], errors: list[str]) -> No
             elif endpoint not in nodes:
                 errors.append(f"edge {edge_id}: unknown endpoint {endpoint!r}")
         if _is_text(edge_type) and edge_type in EDGE_TYPES and _is_text(source) and _is_text(target):
+            if edge_type == SATISFIES and (
+                nodes.get(source, {}).get("type") not in ("task", "deliverable")
+                or nodes.get(target, {}).get("type") != "requirement"
+            ):
+                errors.append(f"edge {edge_id}: satisfies must link task or deliverable to requirement")
             shape = (edge_type, source, target)
             if shape in seen_shapes:
                 errors.append(f"duplicate edge: {source} -[{edge_type}]-> {target}")
@@ -189,6 +197,10 @@ def _evaluation_reasons(evaluation: dict, candidate: str) -> list[str]:
 def _coverage(nodes: list[dict], evaluations: list[dict], candidate: str) -> dict[str, list]:
     requirement_ids = [node["id"] for node in nodes if node["type"] == "requirement"]
     valid: dict[str, list[str]] = {node_id: [] for node_id in requirement_ids}
+    rejected = {
+        row["requirement"] for row in evaluations
+        if row["candidate"] == candidate and row["verdict"] == "rejected"
+    }
     evaluation_gaps: list[dict] = []
     for evaluation in evaluations:
         reasons = _evaluation_reasons(evaluation, candidate)
@@ -205,16 +217,20 @@ def _coverage(nodes: list[dict], evaluations: list[dict], candidate: str) -> dic
     covered = [
         {"requirement": node_id, "evaluations": valid[node_id]}
         for node_id in requirement_ids
-        if valid[node_id]
+        if valid[node_id] and node_id not in rejected
     ]
     gaps = [
         {
             "requirement": node_id,
-            "reason": f"no accepted, evidenced evaluation for candidate {candidate!r}",
+            "reason": (
+                f"rejected for candidate {candidate!r}" if node_id in rejected
+                else f"no accepted, evidenced evaluation for candidate {candidate!r}"
+            ),
+            "conflicting_acceptances": valid[node_id],
             "evaluations": [gap for gap in evaluation_gaps if gap["requirement"] == node_id],
         }
         for node_id in requirement_ids
-        if not valid[node_id]
+        if not valid[node_id] or node_id in rejected
     ]
     return {"covered": covered, "gaps": gaps, "evaluation_gaps": evaluation_gaps}
 
@@ -223,7 +239,8 @@ def validate_graph(data: object) -> list[str]:
     if not isinstance(data, dict):
         return ["graph must be a JSON object"]
     errors: list[str] = []
-    if data.get("schema_version", SCHEMA_VERSION) != SCHEMA_VERSION:
+    version = data.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
         errors.append(f"unsupported schema_version: {data.get('schema_version')!r}")
     candidate = data.get("candidate")
     if not _is_text(candidate):
@@ -238,7 +255,7 @@ def validate_graph(data: object) -> list[str]:
             if node.get("covered") is True and node_id not in covered_ids:
                 errors.append(
                     f"requirement {node_id}: false coverage claim "
-                    f"(no accepted, evidenced evaluation for candidate {candidate!r})"
+                    f"(missing evidenced acceptance or outstanding rejection for {candidate!r})"
                 )
     return errors
 
@@ -368,10 +385,14 @@ def focused_neighborhood(
     node_ids = [node["id"] for node in nodes]
     dependencies: dict[str, set[str]] = {node_id: set() for node_id in node_ids}
     consumers: dict[str, set[str]] = {node_id: set() for node_id in node_ids}
+    links: dict[str, set[str]] = {node_id: set() for node_id in node_ids}
     for edge in edges:
         if edge["type"] == DEPENDENCY and edge["from"] in dependencies and edge["to"] in consumers:
             dependencies[edge["from"]].add(edge["to"])
             consumers[edge["to"]].add(edge["from"])
+        elif edge["type"] == SATISFIES:
+            links[edge["from"]].add(edge["to"])
+            links[edge["to"]].add(edge["from"])
     selected = [focus]
     seen = {focus}
     queue: deque[tuple[str, int]] = deque([(focus, 0)])
@@ -380,7 +401,7 @@ def focused_neighborhood(
         current, distance = queue.popleft()
         if distance >= depth:
             continue
-        for neighbor in sorted(dependencies[current] | consumers[current]):
+        for neighbor in sorted(dependencies[current] | consumers[current] | links[current]):
             if neighbor in seen:
                 continue
             if len(seen) >= max_nodes:
@@ -444,6 +465,10 @@ def analyze_graph(
             },
             "truncated": False,
         }
+    requirements = {node["id"] for node in nodes if node["type"] == "requirement"}
+    assigned = {edge["to"] for edge in edges if edge["type"] == SATISFIES}
+    in_scope = sum(node["type"] == "requirement" for node in scoped_nodes)
+    scope["requirements_outside"] = len(requirements) - in_scope
     coverage = _coverage(scoped_nodes, scoped_evaluations, data["candidate"])
     report = {
         "ok": True,
@@ -451,10 +476,12 @@ def analyze_graph(
         "scope": scope,
         "counts": {
             "nodes": len(scoped_nodes),
+            "requirements": in_scope,
             "edges": len(scoped_edges),
             "evaluations": len(scoped_evaluations),
         },
         "dependency_cycles": _dependency_cycles(scoped_nodes, scoped_edges),
+        "unassigned_requirements": sorted(requirements - assigned),
         "covered_requirements": coverage["covered"],
         "requirement_gaps": coverage["gaps"],
         "evaluation_gaps": coverage["evaluation_gaps"],
@@ -462,6 +489,7 @@ def analyze_graph(
         "mermaid": to_mermaid(scoped_nodes, scoped_edges),
         "boundaries": {
             "declared_data_only": True,
+            "scope": "Unassigned requirements span the input graph. Coverage and evaluation gaps use only in-scope requirements.",
             "note": "Evaluations and edges are caller-declared data, not proof of semantic correctness or truthful evidence.",
             "removal_policy": "Only ordinary depends_on edges with an alternative depends_on path are suggested; never drop review, safety, authorization or evaluation edges; preserve required behavior, candidate bindings and observable contracts; lower edge count alone is not success.",
             "mutation": "none: read-only input and stdout only",

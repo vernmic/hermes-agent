@@ -48,6 +48,19 @@ verdict by itself.
 - Record both positive evidence and unmet criteria. Do not loop silently, waive
   a requirement, or replace coverage with a scalar score.
 
+## First project and subsequent comparisons
+
+Use the existing handoff. At intake, record the outcome, a disconfirming
+example, proposed handoffs and where the owner expects to intervene.
+At integration, record one line per requirement with assigned work,
+candidate, evidence, unresolved rejection and the independent verdict.
+Note any avoided work and the contract that still holds, corrections per
+finding, and which human decisions were required versus preventable.
+Close with one change to test next time, its owner and a regression to watch.
+The first observation establishes a baseline. Claim fewer interventions only
+when a comparable project supplies a comparison. Keep internal activity
+counts in the project record, outside long-term decision memory.
+
 ## Improvement promotion
 
 Improvements to shared skills, tools, or checks require a separate evaluated

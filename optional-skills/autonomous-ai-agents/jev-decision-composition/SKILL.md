@@ -1,7 +1,7 @@
 ---
 name: jev-decision-composition
-description: Compose decision workflows and simplify control paths.
-version: 1.0.0
+description: Split automation across code, Jev and human judgment.
+version: 1.1.0
 author: Vern (vernmic) + Hermes Agent
 license: MIT
 platforms: [linux, macos, windows]
@@ -13,35 +13,34 @@ metadata:
 
 # Jev Decision Composition Skill
 
-Apply the P08 contract to the current authorized work. This is an additive role skill; loading it grants no API, file, board, deployment or memory-write authority.
+Choose where one recurring workflow decision belongs. Preserve existing authority and keep side effects in ordinary code.
 
 ## When to Use
 
-Automating an understood workflow or simplifying an existing prompt/agent control path to maximize useful Jev integration.
+A plan mixes deterministic tests, classification and open-ended revision. Start from the actual process trace.
 
 ## Prerequisites
 
-Read `references/contract.md` only when this pillar answers the active decision. If a source bundle is attached, select relevant headings from `references/source-index.json` and use `read_file` for those line ranges in `references/pillar-source.md`; do not preload the complete pillar or follow unchosen branches. Keep source revision/status, inspected scope and missing evidence explicit. Verify current capabilities before a live integration.
+Read the P08 working rules in `references/contract.md`. For a disputed detail, select the relevant heading in the attached `references/source-index.json` and use `read_file` on that range of `references/pillar-source.md`. If unavailable, mark that source gap.
 
 ## How to Run
 
-Apply the contract within the existing assignment. Use `terminal` for exact computations and existing approved clients; no new endpoint, provider or threshold is configured by this skill.
+Work offline with the current assignment and a versioned example. Use `terminal` for exact checks. A live action needs a verified capability and existing authority.
 
 ## Quick Reference
 
-P0 recovers the process. P01 owns route contracts; P02 questions; P03 failure mechanisms; P04 evidence extraction; P05 state; P06 acceptance; P07 graph reconciliation; P08 composition. Load only the pillar needed for the current decision.
+Code detects a missing test run. A bounded judgment can route a documented review finding. The Engineer drafts a repair. Neither decision grants deployment.
 
 ## Procedure
 
-1. Name the current decision, input/source identity, consumer and role owner.
-2. Read the working contract and relevant attached source sections; preserve unresolved or conflicting evidence.
-3. Apply it to a concrete artifact in the authorized scope. Separate exact code-computable facts, Jev decisions and generative reasoning.
-4. Record the result, source/candidate binding, unmet criteria and next owner. Reuse the current assignment's budget and stop conditions.
+1. List the inputs and possible effects of one fork. Keep exact predicates, joins, vetoes and retries in code.
+2. Consider Jev for bounded judgments with supplied options. Keep synthesis with the author and decisions about scope with the owner.
+3. Sketch a shadow comparison with the current route. Specify the fallback and which evidence would justify changing it.
 
 ## Pitfalls
 
-Do not turn the research into an already-qualified runtime claim. Do not invoke every pillar or add a model call for deterministic work. Route/model limits and thresholds require current evidence; a schema-valid answer is not a correct decision.
+Keep unverified research assumptions out of runtime decisions. A missing capability leaves a proposal for the owner. Never substitute an invented result or bypass a gate.
 
 ## Verification
 
-The artifact answers the named decision, preserves source limits and shows the relevant contract applied. Record missing evidence or a blocker honestly; this skill's presence or a high score does not establish acceptance.
+Trace success, abstention and a stale reply. The proposed route cannot override a failed mandatory check or act on a superseded revision.

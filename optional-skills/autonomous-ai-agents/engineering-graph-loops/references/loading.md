@@ -15,6 +15,15 @@ material to insert into every conversation.
 | Reconcile claims or evolve knowledge relationships | P07 and the candidate evidence/lineage | Unrelated graph regions; never infer equivalence from a scheduling shortcut |
 | Promote a shared skill improvement | Improvement-promotion section and existing write/evolution governance | Deployment or dispatch permissions not in the assignment |
 
+For a routine patch, start with the failing consumer and its check. Use P0
+when the process is unclear. For example, a skill proposal can be refused
+even when the review record is missing. Trace the two outcomes separately.
+Use P07 for competing evidence about the same proposal, and the task helper
+for its scheduling edges. A verified record ID is a code check. Only consider
+P02 if a repeatable judgment remains, such as classifying a finding against
+one of several causes. Do not turn a missing callback into a simulated
+decision. Offline work can still supply cases and an acceptance rule.
+
 When a deployed pillar source is attached, its `references/source-index.json`
 gives heading line ranges and the complete file hash. Use `read_file` for the
 relevant ranges of `references/pillar-source.md`; don't load the full document

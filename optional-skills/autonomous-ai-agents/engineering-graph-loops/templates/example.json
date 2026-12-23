@@ -11,6 +11,8 @@
     {"id": "task-deliver", "type": "task", "label": "Integrate and deliver"}
   ],
   "edges": [
+    {"id": "work-outcome", "type": "satisfies", "from": "task-build", "to": "req-outcome"},
+    {"id": "work-review", "type": "satisfies", "from": "task-review", "to": "req-review"},
     {"id": "dep-build-spec", "type": "depends_on", "from": "task-build", "to": "task-spec"},
     {"id": "dep-handoff-build", "type": "depends_on", "from": "task-handoff", "to": "task-build"},
     {"id": "dep-handoff-spec", "type": "depends_on", "from": "task-handoff", "to": "task-spec"},
