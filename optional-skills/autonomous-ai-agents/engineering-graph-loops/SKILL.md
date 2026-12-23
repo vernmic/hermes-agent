@@ -95,6 +95,10 @@ a short outcome/check record without constructing a graph.
    criteria, bind evidence to the candidate, and spend no extra model call on a
    deterministic decision. Done when an accepted evaluation with evidence and
    candidate match is recorded, or a specific blocker is returned.
+For any shared-skill creation or revision, first read
+   `references/skill-governance.md`; output revision is not permission to rewrite
+   the instructions governing future tasks.
+
 4. **Promote improvements separately.** A shared skill, tool, or check change
    is a separate evaluated candidate, not live self-rewriting. Reuse existing
    skill-write/GEPA governance; add no learner or scheduler. Done when the
