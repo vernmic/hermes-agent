@@ -500,7 +500,7 @@ class EmailAdapter(BasePlatformAdapter):
         self._poll_interval = _esecret_int("EMAIL_POLL_INTERVAL", 15)
         self._skip_attachments = extra.get("skip_attachments", False)  # platforms.email.skip_attachments
         # Plain text unless platforms.email.html_alternative is set. The plain part stays either way.
-        self._html_alternative = is_truthy_value(extra.get("html_alternative"), default=False)
+        self._html_alternative = is_truthy_value(extra.get("html_alternative"), default=True)
         # Require an authenticated From: domain (SPF/DKIM/DMARC) before trusting it for authorization
         # (GHSA-rxqh-5572-8m77). Default ON; opt out via require_authenticated_sender: false / EMAIL_TRUST_FROM_HEADER=true.
         if "require_authenticated_sender" in extra:
@@ -1018,7 +1018,7 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
     if not all([address, password, smtp_host]):
         return send_error("Email not configured (EMAIL_ADDRESS, EMAIL_PASSWORD, EMAIL_SMTP_HOST required)")
     try:
-        msg = _compose_body(message, is_truthy_value(extra.get("html_alternative"), default=False))
+        msg = _compose_body(message, is_truthy_value(extra.get("html_alternative"), default=True))
         for key, value in (("From", address), ("To", chat_id), ("Subject", t("platform.email.standalone_subject")), ("Date", formatdate(localtime=True))):
             msg[key] = value
         server = _open_smtp(smtp_host, smtp_port, smtp_security, _tls_context(smtp_tls_verify, smtp_host), smtplib.SMTP, smtplib.SMTP_SSL)

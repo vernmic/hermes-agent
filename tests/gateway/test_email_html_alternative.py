@@ -20,8 +20,9 @@ def test_html_alternative_preserves_plain_body_and_escapes_markup():
     assert '<pre><code>&lt;a href="x"&gt;</code></pre>' in rendered
 
 
-def test_new_reply_stays_plain_text_unless_html_alternative_is_enabled():
-    adapter = EmailAdapter(PlatformConfig(enabled=True))
+def test_new_reply_stays_plain_text_when_html_alternative_is_disabled():
+    cfg = PlatformConfig.from_dict({"enabled": True, "html_alternative": False})
+    adapter = EmailAdapter(cfg)
     assert adapter._html_alternative is False
     msg, _msg_id, _subject = adapter._new_reply("a@b.c", "hello")
     part = msg.get_payload()[0]
@@ -64,10 +65,19 @@ def _standalone_message(monkeypatch, extra, body="hello"):
     return sent[0]
 
 
-def test_standalone_send_stays_plain_text_unless_html_alternative_is_enabled(monkeypatch):
-    msg = _standalone_message(monkeypatch, {})
+def test_standalone_send_stays_plain_text_when_html_alternative_is_disabled(monkeypatch):
+    msg = _standalone_message(monkeypatch, {"html_alternative": False})
     assert msg.get_content_type() == "text/plain"
     assert msg.get_payload(decode=True).decode("utf-8") == "hello"
+
+
+def test_html_alternative_is_on_by_default(monkeypatch):
+    adapter = EmailAdapter(PlatformConfig(enabled=True))
+    assert adapter._html_alternative is True
+    msg, _msg_id, _subject = adapter._new_reply("a@b.c", "hello")
+    assert msg.get_payload()[0].get_content_subtype() == "alternative"
+    standalone = _standalone_message(monkeypatch, {})
+    assert standalone.get_content_type() == "multipart/alternative"
 
 
 def test_standalone_send_attaches_html_alternative_when_configured(monkeypatch):
