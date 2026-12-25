@@ -11,6 +11,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from agent.conversation_loop import _restore_or_build_system_prompt
 from agent.prompt_refresh import (
     identity_files_digest,
@@ -47,10 +49,18 @@ def test_off_or_unresolved_home_is_not_stale(tmp_path, monkeypatch):
 
 
 def test_unstamped_prompt_for_a_real_home_is_stale(tmp_path, monkeypatch):
+    (tmp_path / "SOUL.md").write_text("identity\n", encoding="utf-8")
     monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
     monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
     agent = SimpleNamespace()
     assert identity_files_prompt_stale(agent, {"model_config": None}) is True
+
+
+def test_real_home_without_identity_files_is_not_stale(tmp_path, monkeypatch):
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
+    monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
+    agent = SimpleNamespace()
+    assert identity_files_prompt_stale(agent, {"model_config": None}) is False
 
 
 def test_matching_digest_is_not_stale(tmp_path, monkeypatch):
@@ -73,6 +83,7 @@ def test_operator_request_wins_when_identity_is_also_stale(monkeypatch):
 def test_persist_failure_leaves_the_prompt_stale(tmp_path, monkeypatch):
     from agent import prompt_refresh as pr
 
+    (tmp_path / "SOUL.md").write_text("identity\n", encoding="utf-8")
     monkeypatch.setattr(pr, "identity_prompt_refresh_enabled", lambda: True)
     monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
     monkeypatch.setattr(pr, "_patch_model_config", lambda agent, patch: False)
@@ -207,3 +218,135 @@ def test_warm_agent_rebuilds_once_when_identity_file_changes(tmp_path, monkeypat
     refresh_warm_prompt(agent, None, history)
 
     assert reasons == ["identity"]
+
+
+def test_restore_rebuilds_once_when_all_identity_files_are_deleted(tmp_path, monkeypatch):
+    soul = tmp_path / "SOUL.md"
+    soul.write_text("identity v1\n", encoding="utf-8")
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
+    monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
+    _quiet_restore(monkeypatch)
+    agent = _restore_agent(tmp_path)
+    history = [{"role": "user", "content": "hi"}]
+
+    _restore_or_build_system_prompt(agent, None, history)
+    assert agent._build_system_prompt.call_count == 1
+    _restore_or_build_system_prompt(agent, None, history)
+    assert agent._build_system_prompt.call_count == 1
+
+    soul.unlink()
+    _restore_or_build_system_prompt(agent, None, history)
+    assert agent._build_system_prompt.call_count == 2
+    persisted = json.loads(agent._session_db.get_session("s1")["model_config"])
+    assert persisted["identity_prompt_digest"] == ""
+    assert persisted["identity_files_digest"] == ""
+    _restore_or_build_system_prompt(agent, None, history)
+    assert agent._build_system_prompt.call_count == 2
+
+
+def test_warm_agent_rebuilds_once_when_identity_files_are_deleted(tmp_path, monkeypatch):
+    soul = tmp_path / "SOUL.md"
+    soul.write_text("identity v1\n", encoding="utf-8")
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
+    monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
+    monkeypatch.setattr("agent.prompt_refresh.requested_epoch", lambda agent: 0)
+    reasons = []
+
+    def rebuild(agent, system_message, conversation_history, epoch, *, reason="operator"):
+        reasons.append(reason)
+        agent._cached_system_prompt = "NEW"
+        agent._identity_files_digest = identity_files_digest(tmp_path)
+
+    monkeypatch.setattr("agent.prompt_refresh.rebuild_for_refresh", rebuild)
+    agent = SimpleNamespace(
+        _cached_system_prompt="STORED",
+        _prompt_refresh_epoch=0,
+        _identity_files_digest=identity_files_digest(tmp_path),
+        session_id="s1",
+    )
+    history = [{"role": "user", "content": "hi"}]
+    soul.unlink()
+
+    refresh_warm_prompt(agent, None, history)
+    refresh_warm_prompt(agent, None, history)
+
+    assert reasons == ["identity"]
+
+
+def test_unreadable_home_is_not_taken_for_deleted_files(tmp_path, monkeypatch):
+    (tmp_path / "SOUL.md").write_text("identity v1\n", encoding="utf-8")
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
+    home = [tmp_path]
+    monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: home[0])
+    _quiet_restore(monkeypatch)
+    agent = _restore_agent(tmp_path)
+    history = [{"role": "user", "content": "hi"}]
+    _restore_or_build_system_prompt(agent, None, history)
+    recorded = json.loads(agent._session_db.get_session("s1")["model_config"])["identity_files_digest"]
+    assert recorded
+
+    home[0] = tmp_path / "gone"
+    _restore_or_build_system_prompt(agent, None, history)
+    assert agent._build_system_prompt.call_count == 1
+    monkeypatch.setattr("agent.prompt_refresh.requested_epoch", lambda agent: 0)
+    monkeypatch.setattr("agent.prompt_refresh.rebuild_for_refresh",
+                        lambda *a, **k: pytest.fail("rebuilt without a readable home"))
+    refresh_warm_prompt(agent, None, history)
+    persisted = json.loads(agent._session_db.get_session("s1")["model_config"])
+    assert persisted["identity_files_digest"] == recorded
+
+
+@pytest.mark.parametrize("at_capture, at_build", [("v1", None), (None, "v1"), ("v1", "v2")])
+def test_a_change_during_the_build_stays_pending(tmp_path, monkeypatch, at_capture, at_build):
+    soul = tmp_path / "SOUL.md"
+
+    def put(text):
+        soul.unlink(missing_ok=True) if text is None else soul.write_text(text, encoding="utf-8")
+
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
+    monkeypatch.setattr("agent.prompt_refresh.requested_epoch", lambda agent: 0)
+    monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
+    _quiet_restore(monkeypatch)
+    agent = _restore_agent(tmp_path)
+    history = [{"role": "user", "content": "hi"}]
+    put(at_capture)
+    agent._session_db.patch_session_model_config("s1", {"identity_files_digest": "an earlier state"})
+    build = agent._build_system_prompt
+    build.side_effect = lambda *a, **k: (put(at_build), "PROMPT")[1]
+
+    _restore_or_build_system_prompt(agent, None, history)
+    assert build.call_count == 1
+    warm = []
+    with monkeypatch.context() as m:
+        m.setattr("agent.prompt_refresh.rebuild_for_refresh", lambda *a, **k: warm.append(k["reason"]))
+        refresh_warm_prompt(agent, None, history)
+    assert warm == ["identity"]
+    _restore_or_build_system_prompt(agent, None, history)
+    assert build.call_count == 2, "the restored session adopts the later state once"
+    _restore_or_build_system_prompt(agent, None, history)
+    assert build.call_count == 2
+
+
+def test_a_file_that_cannot_be_read_keeps_the_prompt(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    soul = tmp_path / "SOUL.md"
+    soul.write_text("identity v1\n", encoding="utf-8")
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: True)
+    monkeypatch.setattr("agent.prompt_refresh.requested_epoch", lambda agent: 0)
+    monkeypatch.setattr("agent.system_prompt._agent_home", lambda agent: tmp_path)
+    _quiet_restore(monkeypatch)
+    agent = _restore_agent(tmp_path)
+    history = [{"role": "user", "content": "hi"}]
+    _restore_or_build_system_prompt(agent, None, history)
+    stamped = agent._session_db.get_session("s1")["model_config"]
+
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes",
+                        lambda self: (_ for _ in ()).throw(PermissionError(13, "denied")) if self == soul else real(self))
+    assert identity_files_digest(tmp_path) is None
+    monkeypatch.setattr("agent.prompt_refresh.rebuild_for_refresh", lambda *a, **k: pytest.fail("rebuilt from unreadable files"))
+    refresh_warm_prompt(agent, None, history)
+    _restore_or_build_system_prompt(agent, None, history)
+    assert agent._build_system_prompt.call_count == 1
+    assert agent._session_db.get_session("s1")["model_config"] == stamped

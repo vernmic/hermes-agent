@@ -81,24 +81,27 @@ def identity_prompt_refresh_enabled() -> bool:
         return False
 
 
-def identity_files_digest(home: Any) -> str:
-    """Short hash of the profile identity files. Missing files hash as empty."""
+def identity_files_digest(home: Any) -> str | None:
+    """Short hash of the profile identity files: "" when none exists, None when one cannot be read."""
     import hashlib
     from pathlib import Path
 
     home = Path(home)
     digest = hashlib.sha256()
+    found = False
     for rel in _IDENTITY_FILES:
         digest.update(rel.encode())
         digest.update(b"\0")
-        path = home / rel
         try:
-            data = path.read_bytes() if path.is_file() else b""
+            digest.update((home / rel).read_bytes())
+            found = True
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            pass
         except OSError:
-            data = b""
-        digest.update(data)
+            logger.debug("identity file %s cannot be read", rel, exc_info=True)
+            return None
         digest.update(b"\0")
-    return digest.hexdigest()[:16]
+    return digest.hexdigest()[:16] if found else ""
 
 
 def _identity_home(agent: Any):
@@ -119,44 +122,51 @@ def _identity_home(agent: Any):
     return home
 
 
-def _current_identity_digest(agent: Any) -> str:
+def _current_identity_digest(agent: Any) -> str | None:
+    """None when the home or a file cannot be read right now, which is not the same as having no files."""
     home = _identity_home(agent)
     if home is None:
-        return ""
+        return None
     return identity_files_digest(home)
 
 
-def capture_identity_digest(agent: Any) -> str:
-    """Digest of the identity bytes the next build will read (pre-build snapshot)."""
+def capture_identity_digest(agent: Any) -> str | None:
+    """Digest of the identity bytes the next build will read (pre-build snapshot); None when unknown."""
     try:
         return _current_identity_digest(agent)
     except Exception:
         logger.debug("identity-file capture failed", exc_info=True)
-        return ""
+        return None
 
 
-def _recorded_identity_digest(session_row: Any) -> str:
+def _recorded_identity_digest(session_row: Any) -> str | None:
+    """The digest this session's prompt adopted; "" means it was built without identity files."""
     from persistence.conversation.sessions import parse_model_config
 
     raw = parse_model_config((session_row or {}).get("model_config"))
-    value = raw.get(IDENTITY_ADOPTED_KEY) or raw.get(IDENTITY_DIGEST_KEY)
-    return value if isinstance(value, str) else ""
+    value = raw.get(IDENTITY_ADOPTED_KEY, raw.get(IDENTITY_DIGEST_KEY))
+    return value if isinstance(value, str) else None
+
+
+def _identity_stale(agent: Any, recorded: Any) -> bool:
+    """True when the files on disk are not the ones the prompt adopted.
+
+    Unknown bytes on disk keep the prompt. Nothing on disk and nothing recorded is current."""
+    digest = _current_identity_digest(agent)
+    return digest is not None and digest != (recorded or "")
 
 
 def identity_files_prompt_stale(agent: Any, session_row: Any) -> bool:
     """True when identity refresh is on and the recorded digest does not match disk.
 
-    Fail closed (reuse the cached prompt) when the setting is off, the home cannot be
-    resolved, or the check itself fails. A real home with no recorded digest is stale:
+    Fail closed (reuse the cached prompt) when the setting is off, the home or a file cannot be
+    read, or the check itself fails. A home with files and no recorded digest is stale:
     one rebuild adopts the digest.
     """
     if not identity_prompt_refresh_enabled():
         return False
     try:
-        digest = _current_identity_digest(agent)
-        if not digest:
-            return False
-        return _recorded_identity_digest(session_row) != digest
+        return _identity_stale(agent, _recorded_identity_digest(session_row))
     except Exception:
         logger.debug("identity-file stamp check failed", exc_info=True)
         return False
@@ -167,7 +177,7 @@ def note_identity_digest(agent: Any, session_row: Any) -> None:
     if not identity_prompt_refresh_enabled():
         return
     recorded = _recorded_identity_digest(session_row)
-    if recorded:
+    if recorded is not None:
         agent._identity_files_digest = recorded
 
 
@@ -220,23 +230,22 @@ def persist_identity_digest(agent: Any) -> None:
     """Record the digest the prompt adopted, plus the latest digest on disk.
 
     The adopted value is captured by the builder BEFORE it reads the identity
-    files. A concurrent edit after that read is therefore visible as a pending
+    files, and it is kept as captured, also when it says "no files". A concurrent
+    edit, removal or creation after that read is therefore visible as a pending
     change on the next turn instead of being stamped as already adopted.
-    Failures re-fire next turn.
+    When the captured bytes are unknown nothing is stamped. Failures re-fire next turn.
     """
     if not identity_prompt_refresh_enabled():
         return
+    adopted = getattr(agent, "_identity_adopted_digest", None)
+    if not isinstance(adopted, str):
+        return
     try:
-        digest = _current_identity_digest(agent)
+        latest = _current_identity_digest(agent)
     except Exception:
         logger.debug("identity-file digest failed", exc_info=True)
-        return
-    if not digest:
-        return
-    adopted = getattr(agent, "_identity_adopted_digest", "")
-    if not isinstance(adopted, str) or not adopted:
-        adopted = digest
-    patch = {IDENTITY_DIGEST_KEY: digest, IDENTITY_ADOPTED_KEY: adopted}
+        latest = None
+    patch = {IDENTITY_ADOPTED_KEY: adopted, IDENTITY_DIGEST_KEY: adopted if latest is None else latest}
     if _patch_model_config(agent, patch):
         agent._identity_files_digest = adopted
 
@@ -259,13 +268,10 @@ def _identity_warm_stale(agent: Any) -> bool:
     if not identity_prompt_refresh_enabled():
         return False
     try:
-        digest = _current_identity_digest(agent)
+        return _identity_stale(agent, getattr(agent, "_identity_files_digest", None))
     except Exception:
         logger.debug("identity-file stamp check failed", exc_info=True)
         return False
-    if not digest:
-        return False
-    return getattr(agent, "_identity_files_digest", None) != digest
 
 
 def _persist_epoch(agent: Any, epoch: int) -> bool:
