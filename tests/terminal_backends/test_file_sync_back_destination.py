@@ -147,3 +147,26 @@ def test_each_profile_keeps_its_own_records_beside_the_skills(skills_tree, remot
     assert (skills / ".usage.json").read_bytes() == b"mine"
     assert not (skills / ".curator_ledger.jsonl").exists()
     assert (skills / "brand-new" / "SKILL.md").read_bytes() == b"# new"
+
+
+@pytest.mark.parametrize("first_sync", ["only records", "upload failed"])
+def test_a_session_that_uploaded_nothing_says_so_instead_of_losing_new_skills_quietly(skills_tree, caplog, first_sync):
+    """With nothing uploaded, a remote file cannot be told from another profile's, so none is taken over."""
+    skills, _outside, mapping = skills_tree
+    (skills / ".usage.json").write_bytes(b"mine")
+    files = [SyncEntry(str(skills / ".usage.json"), f"{REMOTE_SKILLS}/.usage.json", ".usage.json")]
+    remote = {}
+    mgr = _manager([])
+    mgr._get_files_fn = lambda: files
+    mgr._bulk_download_fn = lambda dest: _download_fn(remote)(dest)
+    if first_sync == "upload failed":
+        files += mapping
+        mgr._upload_fn.side_effect = OSError("no connection")
+    mgr.sync(force=True)
+    remote["root/.hermes/skills/brand-new/SKILL.md"] = b"# new"
+    caplog.clear()
+
+    mgr.sync_back(hermes_home=skills.parent)
+
+    assert not (skills / "brand-new").exists()
+    assert ("copy skills made there by hand" in caplog.text) == (first_sync == "only records")

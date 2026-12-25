@@ -268,6 +268,7 @@ class FileSyncManager:
         self._synced_files: dict[str, tuple[int, int, int, int]] = {}  # remote_path -> file_signature
         self._pushed_hashes: dict[str, str] = {}  # remote_path -> sha256 hex digest
         self._upload_only_host_paths: set[str] = set()
+        self._only_records_mapped = False  # a scan succeeded, but there was nothing to upload except bookkeeping
         self._last_sync_time: float = 0.0  # monotonic; 0 ensures first sync runs
         self._sync_interval = sync_interval
 
@@ -320,6 +321,8 @@ class FileSyncManager:
 
             if not to_upload and not to_delete:
                 self._synced_files = new_files  # content-confirmed keys, nothing to push
+                self._only_records_mapped = not new_files and any(
+                    _is_pruned_skill_path(entry.skill_path) for entry in current_files)
                 self._last_sync_time = _monotonic()
                 return
 
@@ -410,7 +413,12 @@ class FileSyncManager:
         # Nothing was ever committed (initial push failed or never ran): skip
         # to avoid retry storms against an uninitialized remote .hermes/.
         if not self._pushed_hashes and not self._synced_files:
-            logger.debug("sync_back: no prior push state — skipping")
+            if self._only_records_mapped:
+                logger.warning(
+                    "sync_back: no skill of profile %s was uploaded, so new skills on the remote cannot be told from "
+                    "another profile's. Nothing was copied back; copy skills made there by hand", self._hermes_home)
+            else:
+                logger.debug("sync_back: no prior push state — skipping")
             return
 
         lock_path = (hermes_home or get_hermes_home()) / ".sync.lock"
