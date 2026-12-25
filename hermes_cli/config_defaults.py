@@ -1242,7 +1242,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "memory_enabled": True,
         "user_profile_enabled": True,
         "prefetch_spill_enabled": False,  # External recall opt-in to hooks.output_spill.
-        "structured_recall": False,  # Optional per-turn structured recall; false = legacy prefetch.
+        "structured_recall": True,  # Fork default: per-turn structured recall when a pre_memory_recall hook exists; false = legacy prefetch.
         # Approval gate for memory writes on BOTH foreground turns and the background review fork.
         # true = inline foreground prompt; background staged for /memory pending|approve <id>|reject <id>.
         "write_approval": False,

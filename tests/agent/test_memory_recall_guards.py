@@ -308,8 +308,8 @@ def test_build_turn_context_injects_nothing_for_a_fork(homes, monkeypatch):
     assert provider.calls == []
 
 
-def test_default_config_does_not_call_pre_memory_recall(homes):
-    """memory.structured_recall defaults false: the hook is not fired."""
+def test_default_config_calls_pre_memory_recall(homes):
+    """Fork default: memory.structured_recall is true and the hook is fired."""
     from unittest.mock import patch
 
     from hermes_cli.config_defaults import DEFAULT_CONFIG
@@ -331,13 +331,13 @@ def test_default_config_does_not_call_pre_memory_recall(homes):
                  "select_results": lambda batches: "SHOULD-NOT-RUN",
                  "context": "SHOULD-NOT-RUN"}]
 
-    assert DEFAULT_CONFIG["memory"]["structured_recall"] is False
+    assert DEFAULT_CONFIG["memory"]["structured_recall"] is True
     with _Scope(alpha_home), patch("hermes_cli.plugins.invoke_hook", side_effect=invoke):
         ctx = build(agent, user_message="synthetic ask")
-    assert "pre_memory_recall" not in seen
+    assert "pre_memory_recall" in seen
     body = str(ctx.messages[ctx.current_turn_user_idx].get("api_content") or "")
-    assert "SHOULD-NOT-RUN" not in body
-    assert provider.calls == ["legacy"]
+    assert "SHOULD-NOT-RUN" in body
+    assert provider.calls == ["structured"]
 
 
 _SKILL_TURN = (
