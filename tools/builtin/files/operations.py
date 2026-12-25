@@ -1129,10 +1129,11 @@ class ShellFileOperations(FileOperations):
 
         if read_rc != 0:
             return ReadResult(error=f"Failed to read file: {_strip_terminal_fence_leaks(page_seg)}")
-        tail_flag = _strip_terminal_fence_leaks(tail_seg).strip()
-        file_ends_with_newline = tail_flag == "1" if tail_flag in ("0", "1") else None
-        if self._page_is_short(page_seg, offset, end_line,
-                               self._line_count(total_lines, file_size, file_ends_with_newline)):
+        file_ends_with_newline = self._newline_flag(tail_seg)
+        lost_tail = file_ends_with_newline is None and total_lines <= end_line and (
+            file_size or total_lines or page_seg)
+        if lost_tail or self._page_is_short(
+                page_seg, offset, end_line, self._line_count(total_lines, file_size, file_ends_with_newline)):
             logger.debug("read_file: compound probe for %s returned %d of its page's lines; "
                          "falling back to sequential probes", path, page_seg.count("\n"))
             return self._read_file_sequential(path, offset, limit)
@@ -1378,22 +1379,31 @@ class ShellFileOperations(FileOperations):
             return self._incomplete_read_error("the line count was lost")
 
         # Only the page reaching the file's final line can carry the ``cut`` newline
-        # artifact (see _assemble_read_result); probe the last byte just for that case, and for an
-        # empty page, where an unterminated last line decides whether ``offset`` is past the end.
+        # artifact (see _assemble_read_result); probe the last byte just for that case. It also tells
+        # whether an empty or torn page lacks an unterminated last line. An empty file has no last byte.
         file_ends_with_newline: Optional[bool] = None
-        if not total_lines > end_line and (not read_output or read_output.endswith('\n')):
+        if total_lines <= end_line and (file_size or total_lines or read_output):
             tail_result = self._exec(f"tail -c 1 {self._escape_shell_arg(path)} | wc -l")
-            if tail_result.exit_code == 0:
-                file_ends_with_newline = _strip_terminal_fence_leaks(tail_result.stdout).strip() != "0"
+            file_ends_with_newline = self._newline_flag(tail_result.stdout)
+            if tail_result.exit_code != 0 or file_ends_with_newline is None:
+                return self._incomplete_read_error("the end of the file was lost")
         known_lines = self._line_count(total_lines, file_size, file_ends_with_newline)
         if self._page_is_short(read_output, offset, end_line, known_lines):
             # Lost lines, or a file that grew after the page was read: a second page is newer than the count.
-            read_output = self._exec(page_cmd).stdout
+            read_result = self._exec(page_cmd)
+            if read_result.exit_code != 0:
+                return ReadResult(error=f"Failed to read file: {read_result.stdout}")
+            read_output = read_result.stdout
             if self._page_is_short(read_output, offset, end_line, known_lines):
                 return self._incomplete_read_error("some of the requested lines were lost")
         return self._assemble_read_result(
             read_output, offset=offset, end_line=end_line, total_lines=total_lines,
             file_size=file_size, file_ends_with_newline=file_ends_with_newline)
+
+    @staticmethod
+    def _newline_flag(reply: str) -> Optional[bool]:
+        """``tail -c 1 | wc -l``: whether the last byte is a newline, None when the reply is unusable."""
+        return {"0": False, "1": True}.get(_strip_terminal_fence_leaks(reply).strip())
 
     @staticmethod
     def _line_count(newlines: int, file_size: Optional[int], ends_with_newline: Optional[bool],
@@ -1407,8 +1417,9 @@ class ShellFileOperations(FileOperations):
     @staticmethod
     def _page_is_short(page: str, offset: int, end_line: int, known_lines: int) -> bool:
         """Whether a raw ``sed | cut`` page lacks lines the file is known to have. ``cut`` ends every line with
-        a newline, so a torn last line counts as missing too."""
-        return page.count("\n") < min(known_lines, end_line) - offset + 1
+        a newline, the file's unterminated last one included, so a page that ends mid-line was torn."""
+        tail = _strip_terminal_fence_leaks(page[page.rfind("\n") + 1:])
+        return bool(tail) or page.count("\n") < min(known_lines, end_line) - offset + 1
 
     @staticmethod
     def _incomplete_read_error(what: str) -> ReadResult:

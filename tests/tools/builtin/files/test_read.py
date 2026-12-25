@@ -646,7 +646,8 @@ def _lossy_read(shell, **page):
     ["11\n", _SAMPLE, "", "2\n", "1\n", "0 0\n"],
     ["11\n", _SAMPLE, "alpha\n", "2\n", "1\n", "0 0\n"],
     ["11\n", _SAMPLE, "alpha\nbe", "2\n", "1\n", "0 0\n"],
-], ids=["size", "line-count", "size-page-and-count", "page", "second-line", "torn-second-line"])
+    ["11\n", _SAMPLE, "alpha\nbeta\n", "2\n", "", "0 0\n"],
+], ids=["size", "line-count", "size-page-and-count", "page", "second-line", "torn-second-line", "last-byte"])
 def test_a_probe_answer_lost_once_is_asked_again(compound):
     shell = _LossyShell(compound, size="11\n", page="alpha\nbeta\n", lines="2\n")
     result = _lossy_read(shell)
@@ -668,11 +669,35 @@ def test_a_size_lost_twice_still_returns_the_content_without_a_made_up_size():
     {"size": "11\n", "page": "alpha\nbeta\n", "lines": ""},
     {"size": "11\n", "page": "alpha\n", "lines": "2\n"},
     {"size": "10\n", "page": "alpha\n", "lines": "1\n", "tail": "0"},
-], ids=["everything", "size-and-page", "page", "line-count", "second-line", "unterminated-second-line"])
+    {"size": "10\n", "page": "alpha\n", "lines": "1\n", "tail": ""},
+], ids=["everything", "size-and-page", "page", "line-count", "second-line", "unterminated-second-line",
+        "second-line-and-last-byte"])
 def test_an_incomplete_reply_is_an_error_and_never_an_empty_file(answers):
     result = _lossy_read(_LossyShell(None, **answers))
     assert result.error and "does not mean the file is empty" in result.error
     assert result.hint is None and result.content == "" and not result.not_found
+
+
+@pytest.mark.parametrize("size, lines, torn, whole, expected", [
+    ("10\n", "1\n", "alpha\nbe", "alpha\nbeta\n", "1|alpha\n2|beta"),
+    ("5\n", "0\n", "alp", "alpha\n", "1|alpha"),
+], ids=["second-line", "only-line"])
+def test_a_torn_unterminated_last_line_is_read_again_and_never_returned(size, lines, torn, whole, expected):
+    compound = [size, _SAMPLE, torn, lines, "0\n", "0 0\n"]
+    result = _lossy_read(_LossyShell(compound, size=size, page=whole, lines=lines, tail="0"))
+    assert result.error is None and result.content == expected
+    result = _lossy_read(_LossyShell(compound, size=size, page=torn, lines=lines, tail="0"))
+    assert result.error and "does not mean the file is empty" in result.error and result.content == ""
+
+
+def test_the_error_text_of_a_failed_second_read_is_never_file_content():
+    shell = _LossyShell(None, size="6\n", lines="1\n")
+    execute, pages = shell.execute, iter([{"output": "", "returncode": 0},
+                                          {"output": "cut: read error\n", "returncode": 1}])
+    shell.execute = lambda command, **kwargs: (
+        next(pages) if command.startswith("sed -n") else execute(command, **kwargs))
+    result = _lossy_read(shell)
+    assert result.error and "cut: read error" in result.error and result.content == ""
 
 
 def test_an_empty_file_with_a_lost_size_is_uncertain_and_never_gains_a_line():
