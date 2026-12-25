@@ -352,6 +352,15 @@ def _rollback(snapshots, results, folders, claims):
 _ADVISORY_KEYS = ("lint_warnings", "lint_hint")
 
 
+def _batch_input_error(operations, tool_error):
+    """Shape check for the operations input; returns a tool_error string or None."""
+    if not isinstance(operations, list) or not operations:
+        return tool_error("operations must be a non-empty array.", success=False)
+    if len(operations) > _BATCH_MAX_OPS:
+        return tool_error(f"operations is capped at {_BATCH_MAX_OPS} ops per call.", success=False)
+    return None
+
+
 def _skill_manage_batch(operations, default_name: str | None = None, task_id: str | None = None,
                         session_id: str | None = None, evidence=None) -> str:
     """Apply operations atomically: every touched skill is snapshotted first and any
@@ -364,10 +373,9 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
     replays)."""
     from tools import skill_manager_tool as _smt
     from tools.registry import tool_error
-    if not isinstance(operations, list) or not operations:
-        return tool_error("operations must be a non-empty array.", success=False)
-    if len(operations) > _BATCH_MAX_OPS:
-        return tool_error(f"operations is capped at {_BATCH_MAX_OPS} ops per call.", success=False)
+    input_error = _batch_input_error(operations, tool_error)
+    if input_error is not None:
+        return input_error
     if any(isinstance(op, dict) and op.get("action") == "delete" for op in operations):
         if len(operations) != 1:
             return tool_error("delete must be the SOLE op in its call — it doesn't "
