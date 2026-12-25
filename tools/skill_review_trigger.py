@@ -308,25 +308,16 @@ def _now_iso() -> str:
 def _read_outbox(cfg: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
     path = outbox_path(cfg)
     try:
-        raw = path.read_text(encoding="utf-8-sig")
+        raw = path.read_bytes()
     except FileNotFoundError:
         return []
     except OSError as exc:
         logger.warning("skill_review_trigger: outbox unreadable (%s)", exc)
         return []
-    out = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            logger.warning("skill_review_trigger: skipping malformed outbox line")
-            continue
-        if isinstance(row, dict):
-            out.append(row)
-    return out
+    rows, damaged = delivery.parse_outbox(raw)
+    if damaged:
+        logger.warning("skill_review_trigger: skipping %d malformed outbox line(s)", damaged)
+    return rows
 
 
 def _write_outbox(records: list[dict[str, Any]], cfg: Optional[dict[str, Any]] = None) -> bool:

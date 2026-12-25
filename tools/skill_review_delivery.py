@@ -10,6 +10,7 @@ from agent.memory_provider import spawn_context_thread
 from hermes_constants import hermes_home_key
 from tools import skill_review_trigger as trigger
 from tools.skill_usage import skill_file_lock
+from utils import atomic_write_bytes
 
 logger = logging.getLogger(__name__)
 _workers = {}
@@ -20,9 +21,40 @@ def transaction(cfg):
     return skill_file_lock(Path(str(trigger.outbox_path(cfg)) + '.lock'))
 
 
+def parse_outbox(raw):
+    """``(rows, damaged line count)`` for the bytes of an outbox. A usable row is an object with a
+    dedup_key and a status; anything else is damage (a torn copy, another file's bytes)."""
+    rows, damaged = [], 0
+    for line in raw.removeprefix(b'\xef\xbb\xbf').split(b'\n'):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line.decode('utf-8'))
+        except ValueError:
+            row = None
+        if isinstance(row, dict) and row.get('dedup_key') and row.get('status'):
+            rows.append(row)
+        else:
+            damaged += 1
+    return rows, damaged
+
+
 def read_checked(cfg):
+    """Rows of the outbox; the caller holds the transaction. A damaged file is kept whole beside the
+    outbox before the usable rows replace it, so one bad line cannot stop every later review."""
     path = trigger.outbox_path(cfg)
-    return [json.loads(line) for line in path.read_text(encoding='utf-8-sig').split('\n') if line.strip()] if path.exists() else []
+    if not path.exists():
+        return []
+    raw = path.read_bytes()
+    rows, damaged = parse_outbox(raw)
+    if damaged:
+        kept = path.with_name(f'{path.name}.damaged-{hashlib.sha256(raw).hexdigest()[:12]}')
+        atomic_write_bytes(kept, raw)
+        if not trigger._write_outbox(rows, cfg):
+            raise OSError(f'outbox {path} is damaged and could not be rewritten')
+        logger.warning('Skill review outbox had %d damaged line(s); kept the file as %s and went on with %d row(s)',
+                       damaged, kept, len(rows))
+    return rows
 
 
 def _board_task(conn, task_id):

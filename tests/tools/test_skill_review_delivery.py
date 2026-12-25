@@ -1,5 +1,8 @@
 """Grouped intake preserves distinct evidence and concurrent capture survives draining."""
+import json
 import threading
+
+import pytest
 
 
 def test_grouped_cards_keep_events_and_deduplicate_across_sessions(tmp_path, monkeypatch):
@@ -169,3 +172,48 @@ def test_resolution_backfill_marks_terminal_cards(tmp_path, monkeypatch):
     trigger._write_outbox([row], cfg)
     assert delivery.backfill_resolutions(cfg) == 0  # voluntary resolution kept
     assert trigger._read_outbox(cfg)[0]['resolution']['outcome'] == 'DECLINED'
+
+
+def _row(key, status='pending', **extra):
+    return {'dedup_key': key, 'ts': '2026-10-07T00:00:00+00:00', 'status': status, 'payload': {}, **extra}
+
+
+def _torn_outbox(path):
+    """What a copy with lost bytes left behind: good rows, a row that ends in another file's bytes, tar leftovers."""
+    good = [json.dumps(_row('first')).encode(), json.dumps(_row('second', note='a\u2028b'), ensure_ascii=False).encode()]
+    raw = b'\n'.join([good[0], json.dumps(_row('torn')).encode()[:40] + b'\0' * 30 + b'vers:', b'  github:', b'"text"',
+                      b'ustar  \0vern\xff\xfe', good[1]])
+    path.write_bytes(raw)
+    return raw
+
+
+def test_damaged_outbox_is_kept_aside_and_delivery_goes_on(tmp_path, monkeypatch, caplog):
+    from tools import skill_review_trigger as trigger
+    path = tmp_path / 'outbox.jsonl'
+    raw = _torn_outbox(path)
+    cfg = {'enabled': True, 'dry_run': False, 'outbox_path': str(path)}
+    monkeypatch.setattr(trigger, 'create_card', lambda row, cfg: ('card-' + row['dedup_key'], True))
+    assert trigger.outbox_status(cfg)['pending'] == 2
+    assert path.read_bytes() == raw, 'a status read changes nothing'
+
+    assert trigger.drain_outbox(cfg) == {'created': 2, 'deduped': 0, 'failed': 0}
+
+    rows = [json.loads(line) for line in path.read_text(encoding='utf-8-sig').split('\n') if line]
+    assert [(r['dedup_key'], r['status']) for r in rows] == [('first', 'done'), ('second', 'done')]
+    kept, = tmp_path.glob('outbox.jsonl.damaged-*')
+    assert kept.read_bytes() == raw and kept.name in caplog.text
+    assert trigger._outbox_upsert(_row('third'), {**cfg, 'automatic_delivery': False})
+    assert len(list(tmp_path.glob('outbox.jsonl.damaged-*'))) == 1
+
+
+def test_damaged_outbox_stays_untouched_when_it_cannot_be_kept(tmp_path, monkeypatch):
+    from tools import skill_review_delivery as delivery
+    path = tmp_path / 'outbox.jsonl'
+    raw = _torn_outbox(path)
+
+    def full(*args, **kwargs):
+        raise OSError('disk full')
+    monkeypatch.setattr(delivery, 'atomic_write_bytes', full)
+    with pytest.raises(OSError, match='disk full'):
+        delivery.drain({'enabled': True, 'dry_run': False, 'outbox_path': str(path)})
+    assert path.read_bytes() == raw
