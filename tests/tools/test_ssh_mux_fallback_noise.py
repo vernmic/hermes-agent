@@ -52,7 +52,7 @@ def test_command_output_starts_with_the_commands_own_text(refused_session_env):
 @pytest.mark.platforms("posix")
 def test_file_read_returns_exactly_the_files_lines(refused_session_env, tmp_path):
     path = tmp_path / "work" / "notes.txt"
-    path.write_text("first line\nsecond line\n")
+    path.write_text("first line\nsecond line\n", encoding="utf-8")
     read = ShellFileOperations(refused_session_env).read_file(str(path))
     assert read.error is None
     assert "first line" in read.content and "second line" in read.content

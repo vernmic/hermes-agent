@@ -364,7 +364,7 @@ class TestExecReadSafety:
                      "ControlSocket /run/hermes-ssh/0123456789abcdef.sock already exists, disabling multiplexing\r\n")
 
         def fake_execute(cmd, **kw):  # the sandbox's shell runs the command; the transport logs first
-            ran = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, timeout=30, check=False)
+            ran = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
             return {"returncode": ran.returncode, "output": transport + ran.stdout}
 
         with patch("tools.image_source._get_active_env",
