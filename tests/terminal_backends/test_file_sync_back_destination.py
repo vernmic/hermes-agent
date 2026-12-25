@@ -123,3 +123,27 @@ def test_parent_components_are_refused(skills_tree, tmp_path):
 
     assert applied == 0
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize("remote_has_it", [True, False])
+def test_each_profile_keeps_its_own_records_beside_the_skills(skills_tree, remote_has_it):
+    """Remote homes can be shared: another profile's records there are not taken over, and ours are not sent.
+    A skill created on the remote still arrives, also when only records sit directly in the skill root."""
+    skills, _outside, _mapping = skills_tree
+    (skills / ".usage.json").write_bytes(b"mine")
+    (skills / "tool").mkdir()
+    (skills / "tool" / ".env.example").write_bytes(b"part of a skill")
+    mapping = [SyncEntry(str(skills / rel), f"{REMOTE_SKILLS}/{rel}", rel) for rel in (".usage.json", "tool/.env.example")]
+    remote = {"root/.hermes/skills/brand-new/SKILL.md": b"# new"}
+    if remote_has_it:
+        remote |= {f"root/.hermes/skills/{name}": b"theirs" for name in (".usage.json", ".curator_ledger.jsonl")}
+    mgr = _manager([], remote)
+    mgr._get_files_fn = lambda: mapping
+
+    mgr.sync(force=True)
+    mgr.sync_back(hermes_home=skills.parent)
+
+    assert [call.args[1] for call in mgr._upload_fn.call_args_list] == [f"{REMOTE_SKILLS}/tool/.env.example"]
+    assert (skills / ".usage.json").read_bytes() == b"mine"
+    assert not (skills / ".curator_ledger.jsonl").exists()
+    assert (skills / "brand-new" / "SKILL.md").read_bytes() == b"# new"

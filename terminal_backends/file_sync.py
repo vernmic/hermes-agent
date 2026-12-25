@@ -28,7 +28,7 @@ from typing import Callable
 
 import psutil
 
-from agent.skill_utils import EXCLUDED_SKILL_DIRS
+from agent.skill_utils import EXCLUDED_SKILL_DIRS, is_skill_bookkeeping
 from hermes_constants import get_hermes_home
 from terminal_backends.environment import _file_mtime_key
 from terminal_backends.teardown_scope import profile_home_scope, teardown_in_progress
@@ -191,8 +191,10 @@ def _is_pruned_skill_path(skill_path: str | None) -> bool:
     entry. The upload prunes those trees, so the remote copy was never the host's: writing it back
     would plant host state such as a skill's ``.git/config``. The last component counts (a regular
     ``.git`` file is a gitdir pointer) and names compare by Unicode casefold, so ``.GIT`` on a
-    case-insensitive host is caught. Cache and attachment mappings (no *skill_path*) keep every name."""
-    return skill_path is not None and any(part.casefold() in _EXCLUDED_SKILL_NAMES for part in skill_path.split("/"))
+    case-insensitive host is caught. Cache and attachment mappings (no *skill_path*) keep every name.
+    The profile's bookkeeping beside the skills is not uploaded either; a copy found there is another profile's."""
+    return skill_path is not None and (is_skill_bookkeeping(skill_path) or any(
+        part.casefold() in _EXCLUDED_SKILL_NAMES for part in skill_path.split("/")))
 
 
 def _resolve_host_path_str(host_path: str) -> str:
@@ -349,7 +351,9 @@ class FileSyncManager:
     def _plan_sync(
         self, current_files: list[SyncEntry]
     ) -> tuple[list[tuple[str, str]], dict[str, tuple[int, int, int, int]], list[str]]:
-        """Diff *current_files* against synced state -> ``(to_upload, new_synced_state, to_delete)``."""
+        """Diff *current_files* against synced state -> ``(to_upload, new_synced_state, to_delete)``. The
+        profile's own bookkeeping is mapped (sync-back finds the skill root by it) but never uploaded."""
+        current_files = [e for e in current_files if e.skill_path is None or not is_skill_bookkeeping(e.skill_path)]
         to_upload: list[tuple[str, str]] = []
         new_files = dict(self._synced_files)
         for entry in current_files:
