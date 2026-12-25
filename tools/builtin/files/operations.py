@@ -1131,6 +1131,11 @@ class ShellFileOperations(FileOperations):
             return ReadResult(error=f"Failed to read file: {_strip_terminal_fence_leaks(page_seg)}")
         tail_flag = _strip_terminal_fence_leaks(tail_seg).strip()
         file_ends_with_newline = tail_flag == "1" if tail_flag in ("0", "1") else None
+        if self._page_is_short(page_seg, offset, end_line,
+                               self._line_count(total_lines, file_size, file_ends_with_newline)):
+            logger.debug("read_file: compound probe for %s returned %d of its page's lines; "
+                         "falling back to sequential probes", path, page_seg.count("\n"))
+            return self._read_file_sequential(path, offset, limit)
         return self._assemble_read_result(
             page_seg, offset=offset, end_line=end_line, total_lines=total_lines,
             file_size=file_size, file_ends_with_newline=file_ends_with_newline)
@@ -1360,9 +1365,8 @@ class ShellFileOperations(FileOperations):
         from tools.results import get_max_line_length
         line_clamp_bytes = 4 * get_max_line_length() + 1
         end_line = offset + limit - 1
-        read_result = self._exec(
-            f"sed -n '{offset},{end_line}p' {self._escape_shell_arg(path)}"
-            f" | cut -b1-{line_clamp_bytes}")
+        page_cmd = f"sed -n '{offset},{end_line}p' {self._escape_shell_arg(path)} | cut -b1-{line_clamp_bytes}"
+        read_result = self._exec(page_cmd)
         if read_result.exit_code != 0:
             return ReadResult(error=f"Failed to read file: {read_result.stdout}")
         read_output = read_result.stdout
@@ -1381,9 +1385,30 @@ class ShellFileOperations(FileOperations):
             tail_result = self._exec(f"tail -c 1 {self._escape_shell_arg(path)} | wc -l")
             if tail_result.exit_code == 0:
                 file_ends_with_newline = _strip_terminal_fence_leaks(tail_result.stdout).strip() != "0"
+        known_lines = self._line_count(total_lines, file_size, file_ends_with_newline)
+        if self._page_is_short(read_output, offset, end_line, known_lines):
+            # Lost lines, or a file that grew after the page was read: a second page is newer than the count.
+            read_output = self._exec(page_cmd).stdout
+            if self._page_is_short(read_output, offset, end_line, known_lines):
+                return self._incomplete_read_error("some of the requested lines were lost")
         return self._assemble_read_result(
             read_output, offset=offset, end_line=end_line, total_lines=total_lines,
             file_size=file_size, file_ends_with_newline=file_ends_with_newline)
+
+    @staticmethod
+    def _line_count(newlines: int, file_size: Optional[int], ends_with_newline: Optional[bool],
+                    page: str = "") -> int:
+        """Lines in a file with ``newlines`` newline characters: a last line without one adds a line (#3907).
+        "The last byte is not a newline" is also what ``tail | wc -l`` says about no bytes at all, so that
+        line needs proof that the file has content."""
+        has_content = bool(newlines or file_size or page)
+        return newlines + (1 if has_content and ends_with_newline is False else 0)
+
+    @staticmethod
+    def _page_is_short(page: str, offset: int, end_line: int, known_lines: int) -> bool:
+        """Whether a raw ``sed | cut`` page lacks lines the file is known to have. ``cut`` ends every line with
+        a newline, so a torn last line counts as missing too."""
+        return page.count("\n") < min(known_lines, end_line) - offset + 1
 
     @staticmethod
     def _incomplete_read_error(what: str) -> ReadResult:
@@ -1403,8 +1428,7 @@ class ShellFileOperations(FileOperations):
         # is not a newline holds one more line than the count (#3907). Adjust
         # here — the single choke point — so total_lines, truncation, and the
         # past-EOF guard agree on every read path (compound, sequential, native).
-        if file_size != 0 and file_ends_with_newline is False:
-            total_lines += 1
+        total_lines = self._line_count(total_lines, file_size, file_ends_with_newline, read_output)
         # Empty content is indistinguishable from a broken tool: name the dead end. Every line of a page
         # ends in a newline (``cut`` adds it), so an empty page is either an empty file, an offset past the
         # end, or a page the transport lost (``sed`` failing is hidden behind ``cut``'s exit status).

@@ -643,7 +643,10 @@ def _lossy_read(shell, **page):
     ["", _SAMPLE, "alpha\nbeta\n", "2\n", "1\n", "0 0\n"],
     ["11\n", _SAMPLE, "alpha\nbeta\n", "", "1\n", "0 0\n"],
     ["fork: Resource temporarily unavailable\n", _SAMPLE, "", "", "1\n", "0 0\n"],
-], ids=["size", "line-count", "size-page-and-count"])
+    ["11\n", _SAMPLE, "", "2\n", "1\n", "0 0\n"],
+    ["11\n", _SAMPLE, "alpha\n", "2\n", "1\n", "0 0\n"],
+    ["11\n", _SAMPLE, "alpha\nbe", "2\n", "1\n", "0 0\n"],
+], ids=["size", "line-count", "size-page-and-count", "page", "second-line", "torn-second-line"])
 def test_a_probe_answer_lost_once_is_asked_again(compound):
     shell = _LossyShell(compound, size="11\n", page="alpha\nbeta\n", lines="2\n")
     result = _lossy_read(shell)
@@ -663,18 +666,50 @@ def test_a_size_lost_twice_still_returns_the_content_without_a_made_up_size():
     {"size": "", "page": "", "lines": "0\n"},
     {"size": "11\n", "page": "", "lines": "2\n"},
     {"size": "11\n", "page": "alpha\nbeta\n", "lines": ""},
-], ids=["everything", "size-and-page", "page", "line-count"])
+    {"size": "11\n", "page": "alpha\n", "lines": "2\n"},
+    {"size": "10\n", "page": "alpha\n", "lines": "1\n", "tail": "0"},
+], ids=["everything", "size-and-page", "page", "line-count", "second-line", "unterminated-second-line"])
 def test_an_incomplete_reply_is_an_error_and_never_an_empty_file(answers):
     result = _lossy_read(_LossyShell(None, **answers))
     assert result.error and "does not mean the file is empty" in result.error
     assert result.hint is None and result.content == "" and not result.not_found
 
 
-def test_a_lost_page_in_the_one_round_trip_reply_is_an_error():
-    shell = _LossyShell(["11\n", _SAMPLE, "", "2\n", "1\n", "0 0\n"])
+def test_an_empty_file_with_a_lost_size_is_uncertain_and_never_gains_a_line():
+    result = _lossy_read(_LossyShell(["", "", "", "0\n", "0\n", "0 0\n"], page="", lines="0\n", tail="0"), offset=2)
+    assert result.error and "does not mean the file is empty" in result.error
+    assert result.hint is None
+
+
+@pytest.mark.parametrize("page, size, lines, tail, expected", [
+    ("\n\n", "2\n", "2\n", "1", "1|\n2|"),
+    ("alpha\n", "5\n", "0\n", "0", "1|alpha"),
+    ("alpha\nbeta\n", "10\n", "1\n", "0", "1|alpha\n2|beta"),
+], ids=["blank-lines", "one-unterminated-line", "unterminated-last-line"])
+def test_a_complete_page_takes_one_round_trip(page, size, lines, tail, expected):
+    shell = _LossyShell([size, _SAMPLE, page, lines, tail + "\n", "0 0\n"])
     result = _lossy_read(shell)
-    assert len(shell.commands) == 1
-    assert result.error and "requested lines were lost" in result.error
+    assert result.error is None and result.content == expected and len(shell.commands) == 1
+
+
+def test_a_page_that_stops_at_the_limit_is_complete():
+    shell = _LossyShell(["11\n", _SAMPLE, "alpha\n", "2\n", "1\n", "0 0\n"])
+    result = _lossy_read(shell, limit=1)
+    assert result.error is None and result.truncated and "offset=2" in result.hint and len(shell.commands) == 1
+
+
+def test_a_file_that_grows_between_the_page_and_the_count_is_read_again():
+    shell = _LossyShell(["4\n", _SAMPLE, "one\n", "2\n", "1\n", "0 0\n"], size="8\n", lines="2\n")
+    execute, pages = shell.execute, iter(["one\n", "one\ntwo\n"])
+
+    def growing(command, **kwargs):
+        if command.startswith("sed -n"):
+            shell.page = next(pages)
+        return execute(command, **kwargs)
+
+    shell.execute = growing
+    result = _lossy_read(shell)
+    assert result.error is None and result.content == "1|one\n2|two"
 
 
 @pytest.mark.parametrize("compound", [["0\n", "", "", "0\n", "0\n", "0 0\n"], None], ids=["compound", "sequential"])
