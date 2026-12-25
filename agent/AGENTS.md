@@ -41,8 +41,8 @@ Adding one: add an entry to `_RAW_INLINE_TOOL_EXECUTORS` there (no `if name == .
 
 - **Prompt caching must not break.** Never alter past context, change toolsets, reload memories,
   or rebuild the system prompt mid-conversation. The system prompt is byte-stable for the life of
-  a conversation; the only default context mutation is compression. The one opt-in exception is
-  `agent.identity_prompt_refresh` (default off): a continuing session may rebuild its stored prompt
+  a conversation; the only default context mutation is compression. The one exception is
+  `agent.identity_prompt_refresh` (on in this fork; set false to disable): a continuing session may rebuild its stored prompt
   once when SOUL.md, memories/MEMORY.md or memories/USER.md change, keeping history and the pinned
   tool list. Anything that must inject content
   mid-conversation rides a **user message or tool result**, never the system prompt: skill slash

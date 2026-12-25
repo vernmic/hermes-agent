@@ -69,13 +69,13 @@ def stored_prompt_refresh_epoch(agent: Any, session_row: Any) -> int:
 
 
 def identity_prompt_refresh_enabled() -> bool:
-    """``agent.identity_prompt_refresh`` in config.yaml. Default off; a read failure stays off."""
+    """``agent.identity_prompt_refresh`` in config.yaml. On in this fork; a read failure counts as off."""
     try:
         from hermes_cli.config import load_config_readonly
         from utils.env import is_truthy_value
 
         agent_cfg = load_config_readonly().get("agent") or {}
-        return is_truthy_value(agent_cfg.get("identity_prompt_refresh"), default=False)
+        return is_truthy_value(agent_cfg.get("identity_prompt_refresh"), default=True)
     except Exception:
         logger.debug("identity prompt refresh config read failed", exc_info=True)
         return False

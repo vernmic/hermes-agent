@@ -267,8 +267,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # so the UI can retry; the lease stops renewing so cleanup can reclaim a wedged frame.
         # timeout_s <= 0 disables; poll_s is the sample interval. Invalid values fall back to defaults.
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
-        # Off: SOUL.md, memories/MEMORY.md and memories/USER.md stay frozen until /new or refresh-prompts.
-        "identity_prompt_refresh": False,
+        # On in this fork: SOUL.md, memories/MEMORY.md and memories/USER.md trigger one rebuild when changed.
+        "identity_prompt_refresh": True,
     },
     "terminal": {
         "backend": "local",

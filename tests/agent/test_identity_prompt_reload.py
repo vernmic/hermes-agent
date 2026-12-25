@@ -1,7 +1,7 @@
 """Identity-file refresh: a SOUL.md / MEMORY.md / USER.md edit rebuilds once.
 
-The check is a predicate on the existing prompt-refresh chain and stays off
-unless ``agent.identity_prompt_refresh`` is set. The digest lives in
+The check is a predicate on the existing prompt-refresh chain; on in this fork,
+``agent.identity_prompt_refresh: false`` turns it off. The digest lives in
 ``model_config``, not in the prompt bytes.
 """
 
@@ -23,10 +23,10 @@ from agent.prompt_refresh import (
 )
 
 
-def test_identity_prompt_refresh_defaults_off():
+def test_identity_prompt_refresh_defaults_on():
     from hermes_cli.config_defaults import DEFAULT_CONFIG
 
-    assert DEFAULT_CONFIG["agent"]["identity_prompt_refresh"] is False
+    assert DEFAULT_CONFIG["agent"]["identity_prompt_refresh"] is True
 
 
 def test_digest_changes_when_memory_changes(tmp_path):

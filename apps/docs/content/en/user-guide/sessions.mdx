@@ -781,9 +781,9 @@ byte for byte.
   `refresh-prompts` (history and the tool list stay). MEMORY.md and USER.md are
   also written by the memory tool mid-session, so with the flag on a memory
   add/replace costs one rebuild, and one prefix-cache break, on the next turn;
-  SOUL.md normally changes out of band. The default is off, so a
-  profile that never sets the key keeps the stored prompt until `/new` or
-  `refresh-prompts`.
+  SOUL.md normally changes out of band. In this fork the default is on;
+  set `agent.identity_prompt_refresh: false` to keep the stored prompt until
+  `/new` or `refresh-prompts`.
 
 ### Repair Stranded Gateway Sessions
 

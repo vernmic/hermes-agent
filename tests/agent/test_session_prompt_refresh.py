@@ -52,6 +52,12 @@ def _update_profile(home: Path, project: Path) -> None:
     (project / "AGENTS.md").write_text("Project rules revision two.", encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _operator_refresh_tests_disable_identity(monkeypatch):
+    """These tests isolate the operator refresh; identity refresh has its own suite."""
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: False)
+
+
 @pytest.fixture
 def profile(monkeypatch, tmp_path):
     home = Path(os.environ["HERMES_HOME"])
