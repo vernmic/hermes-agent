@@ -2,7 +2,7 @@
 
 An MSYS reader loses bytes of a Win32-OpenSSH stdin pipe, so the content travels as a one-entry tar that the
 native Windows tar unpacks first. The fake ``ssh`` runs the remote command string through the local bash, as sshd
-does; there the script falls back to the ``tar`` on PATH, so everything but the Windows binary is exercised.
+does, and a fake ``System32/tar.exe`` answers like the Windows one: a stream of zero bytes is a valid empty archive.
 """
 
 import io
@@ -40,6 +40,21 @@ if os.path.exists(cut):  # a connection that delivers only the first bytes of st
 os.execvp("bash", ["bash", "-c", " ".join(args[1:])])
 """
 
+_FAKE_WINDOWS_TAR = """#!{python} -S
+import subprocess, sys
+data = sys.stdin.buffer.read()
+if not data:  # bsdtar: nothing to extract is success, unless an entry was asked for by name
+    named = sys.argv[3:]
+    sys.exit(f"tar.exe: {{named[0]}}: Not found in archive" if named else 0)
+sys.exit(1 if subprocess.run(["tar", *sys.argv[1:]], input=data).returncode else 0)
+"""
+
+
+def _executable(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
 
 def _bare_env(tmp_path, *, msys):
     env = ssh_env.SSHEnvironment.__new__(ssh_env.SSHEnvironment)
@@ -58,15 +73,16 @@ def _bare_env(tmp_path, *, msys):
 def host(tmp_path, monkeypatch):
     """An MSYS-flagged remote over the fake ssh; ``.cut(n)`` makes the link drop everything past n bytes."""
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    windows_tar = tmp_path / "windows" / "System32" / "tar.exe"
     (tmp_path / "remote-tmp").mkdir()
-    fake = bin_dir / "ssh"
-    fake.write_text(_FAKE_SSH.format(python=sys.executable), encoding="utf-8")
-    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    _executable(bin_dir / "ssh", _FAKE_SSH.format(python=sys.executable))
+    _executable(bin_dir / "cygpath", '#!/bin/sh\nprintf "%s\\n" "$2"\n')
+    _executable(windows_tar, _FAKE_WINDOWS_TAR.format(python=sys.executable))
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "windows"))
     monkeypatch.setenv("PATH", str(bin_dir), prepend=":")
     env = _bare_env(tmp_path, msys=True)
     return types.SimpleNamespace(
-        env=env, files=ShellFileOperations(env, cwd=str(tmp_path)),
+        env=env, files=ShellFileOperations(env, cwd=str(tmp_path)), bin=bin_dir, windows_tar=windows_tar,
         cut=lambda n: (bin_dir / "cut-after").write_text(str(n), encoding="utf-8"),
         staged=lambda: [p.name for p in (tmp_path / "remote-tmp").glob(".hermes-*")])
 
@@ -74,17 +90,14 @@ def host(tmp_path, monkeypatch):
 @pytest.mark.parametrize("data", ["", "x", "a\r\nb\n\x00\x1a\udcff\u00e9", "line\n" * 50_000],
                          ids=["empty", "one-byte", "binary", "large"])
 def test_the_archive_carries_the_exact_bytes(data):
-    with tarfile.open(fileobj=io.BytesIO(ssh_env._stdin_as_tar(data))) as tar:
+    archive, size = ssh_env._stdin_as_tar(data)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         (entry,) = tar.getmembers()
+        assert entry.name == "stdin" and entry.size == size
         assert tar.extractfile(entry).read() == data.encode("utf-8", "surrogateescape")
 
 
-def test_content_without_a_byte_form_is_left_to_the_plain_pipe():
-    assert ssh_env._stdin_as_tar("\ud800") is None
-
-
-@pytest.mark.parametrize("msys, data", [(False, "content"), (True, None), (True, "\ud800")],
-                         ids=["posix-remote", "no-input", "unencodable"])
+@pytest.mark.parametrize("msys, data", [(False, "content"), (True, None)], ids=["posix-remote", "no-input"])
 def test_other_commands_are_sent_unchanged(tmp_path, monkeypatch, msys, data):
     sent = []
     monkeypatch.setattr(ssh_env, "_popen_bash",
@@ -104,7 +117,7 @@ def test_an_msys_remote_receives_through_the_native_tar_on_its_own_connection(tm
     env._run_bash("cat > /x", stdin_data=data)
     env._run_bash("ls")
     (with_input, stdin), (without_input, _) = sent
-    assert stdin == ssh_env._stdin_as_tar(data)
+    assert stdin == ssh_env._stdin_as_tar(data)[0]
     assert "System32/tar.exe" in with_input[-1] and with_input[-1].index("tar.exe") < with_input[-1].index("cat > /x")
     assert "ControlPath=none" in with_input and "ControlMaster=auto" not in with_input
     assert "ControlMaster=auto" in without_input
@@ -128,6 +141,41 @@ def test_input_cut_short_never_starts_the_command(host, tmp_path, delivered):
     result = host.env.execute(f"cat > {target}; touch {tmp_path / 'ran'}", stdin_data="new line\n" * 10_000)
     assert result["returncode"] != 0 and "did not arrive complete" in result["output"]
     assert target.read_bytes() == b"old content\n" and not (tmp_path / "ran").exists()
+    assert host.staged() == []
+
+
+@posix_shell
+def test_an_intentionally_empty_input_runs_the_command_but_a_lost_one_does_not(host, tmp_path):
+    ran = tmp_path / "ran"
+    assert host.env.execute(f"cat > {ran}", stdin_data="")["returncode"] == 0
+    assert ran.read_bytes() == b""
+    ran.unlink()
+    host.cut(0)
+    assert host.env.execute(f"cat > {ran}", stdin_data="")["returncode"] != 0 and not ran.exists()
+
+
+@posix_shell
+def test_input_without_a_byte_form_never_starts_the_command(host, tmp_path):
+    result = host.env.execute(f"touch {tmp_path / 'ran'}", stdin_data="\ud800")
+    assert result["returncode"] != 0 and "surrogates not allowed" in result["stdin_error"]
+    assert not (tmp_path / "ran").exists() and host.staged() == []
+
+
+@posix_shell
+def test_a_host_without_the_native_tar_is_refused(host, tmp_path):
+    host.windows_tar.unlink()
+    result = host.env.execute(f"touch {tmp_path / 'ran'}", stdin_data="content")
+    assert result["returncode"] != 0 and "no System32/tar.exe" in result["output"]
+    assert not (tmp_path / "ran").exists()
+
+
+@posix_shell
+def test_staged_input_that_cannot_be_removed_stops_the_command_and_is_retried(host, tmp_path):
+    once = tmp_path / "failed-once"
+    _executable(host.bin / "rm", f'#!/bin/sh\n[ -e {once} ] && exec /bin/rm "$@"\n: > {once}\nexit 1\n')
+    result = host.env.execute(f"touch {tmp_path / 'ran'}", stdin_data="content")
+    assert once.exists() and not (tmp_path / "ran").exists()
+    assert result["returncode"] != 0 and "could not be removed" in result["output"]
     assert host.staged() == []
 
 
