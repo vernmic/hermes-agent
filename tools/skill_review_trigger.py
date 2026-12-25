@@ -526,15 +526,16 @@ def create_card(record, cfg=None):
     return _create_ungrouped_card(record, c)
 
 
-def _create_ungrouped_card(record: dict[str, Any], cfg: Optional[dict[str, Any]] = None) -> tuple[Optional[str], bool]:
+def _create_ungrouped_card(record: dict[str, Any], cfg: Optional[dict[str, Any]] = None,
+                           card_key: Optional[str] = None) -> tuple[Optional[str], bool]:
     """Insert (or dedupe onto) the review card. Returns ``(task_id, created)``.
 
     Never raises. In dry-run, records the would-be card and creates nothing.
     """
     c = cfg or load_trigger_config()
     payload = record.get("payload") or {}
-    base = record.get("card_key") or base_dedup_key(payload.get("skill_id", ""), payload.get("action", ""),
-                          payload.get("before_digest", ""), payload.get("after_digest", ""))
+    base = card_key or base_dedup_key(payload.get("skill_id", ""), payload.get("action", ""),
+                                      payload.get("before_digest", ""), payload.get("after_digest", ""))
     try:
 
         conn = _kanban_conn(c.get("board"))

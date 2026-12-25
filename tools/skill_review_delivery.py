@@ -215,11 +215,11 @@ def create_grouped(record, cfg):
             conn.commit()
             return previous['id'], False
         session_id = payload.get('session_id')
-        grouped = dict(record)
+        card_key = None
         if session_id:
-            grouped['card_key'] = 'fallback-skill-review:session:v1:' + hashlib.sha256(
+            card_key = 'fallback-skill-review:session:v1:' + hashlib.sha256(
                 (payload['skill_id'] + '\n' + session_id).encode()).hexdigest()[:32]
-        task_id, created = trigger._create_ungrouped_card(grouped, cfg)
+        task_id, created = trigger._create_ungrouped_card(record, cfg, card_key=card_key)
         if task_id:
             conn.execute('INSERT INTO fallback_review_links VALUES(?,?) ON CONFLICT(change_key) DO UPDATE SET task_id=excluded.task_id', (logical, task_id))
             conn.commit()

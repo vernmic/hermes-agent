@@ -1,6 +1,7 @@
 """Grouped intake preserves distinct evidence and concurrent capture survives draining."""
 import json
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -252,6 +253,24 @@ def test_misshapen_rows_do_not_hold_up_a_good_one(tmp_path, monkeypatch, groupin
     assert [r['dedup_key'] for r in trigger._read_outbox(cfg)] == ['good', 'later']
 
 
+@pytest.mark.parametrize('grouping', ['skill_session', 'none'])
+def test_a_stored_card_key_is_not_used(tmp_path, monkeypatch, grouping):
+    """The key is worked out at delivery. A stray one in the file cannot fail a row on every pass and starve the rest."""
+    from hermes_cli import kanban_db, kanban_db_connect
+    from tools import skill_review_delivery as delivery
+    from tools import skill_review_trigger as trigger
+    kanban_db.init_db(tmp_path / 'kanban.db')
+    monkeypatch.setattr(trigger, '_kanban_conn', lambda *args: kanban_db_connect.connect(tmp_path / 'kanban.db'))
+    path = tmp_path / 'outbox.jsonl'
+    rows = [_row('stray', card_key=['bad']), _row('good')]
+    for row in rows:
+        row['payload']['session_id'] = None  # with a session, grouping would replace the stray key
+    path.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
+    cfg = {'enabled': True, 'dry_run': False, 'grouping': grouping, 'outbox_path': str(path)}
+    assert [delivery.drain(cfg, limit=1)['created'] for _ in range(3)] == [1, 1, 0]
+    assert [row['status'] for row in trigger._read_outbox(cfg)] == ['done', 'done']
+
+
 def test_reviewer_written_rows_are_kept_and_can_fire_again(tmp_path, monkeypatch):
     """Reviewers add decision rows with their own status and without a payload; those are no damage."""
     from tools import skill_review_delivery as delivery
@@ -277,13 +296,18 @@ def test_damaged_outbox_stays_untouched_when_healing_fails(tmp_path, monkeypatch
     carded = []
     monkeypatch.setattr(trigger, 'create_card', lambda row, cfg: (carded.append(row), ('card', True))[1])
 
-    def full(*args, **kwargs):
-        raise OSError('disk full')
+    replace = trigger.os.replace
+
+    def full(src, dst, **kwargs):
+        if (Path(dst) == path) == (fails == 'rewrite'):
+            raise OSError('disk full')
+        return replace(src, dst, **kwargs)
     with monkeypatch.context() as broken:
-        broken.setattr(*((delivery, 'atomic_write_bytes') if fails == 'archive' else (trigger.os, 'replace')), full)
+        broken.setattr(trigger.os, 'replace', full)
         with pytest.raises(OSError):
             delivery.drain(cfg)
     assert path.read_bytes() == raw and not carded
+    assert [kept.read_bytes() for kept in tmp_path.glob('outbox.jsonl.damaged-*')] == ([raw] if fails == 'rewrite' else [])
 
     assert delivery.drain(cfg)['created'] == 2
     kept, = tmp_path.glob('outbox.jsonl.damaged-*')
