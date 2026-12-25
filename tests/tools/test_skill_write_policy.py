@@ -77,3 +77,19 @@ def test_default_config_keeps_the_policy_and_fallback_review_off():
     from hermes_cli.config_defaults import DEFAULT_CONFIG
     assert DEFAULT_CONFIG['skills']['unattended_write_policy_required'] is False
     assert DEFAULT_CONFIG['fallback_review'] == {'enabled': False, 'dry_run': True}
+
+
+@pytest.mark.parametrize('is_required', [False, True])
+def test_unreadable_origin_counts_as_unattended_instead_of_crashing(monkeypatch, is_required):
+    from hermes_cli import plugins
+
+    def boom():
+        raise RuntimeError('provenance unavailable')
+    monkeypatch.setattr('tools.skill_provenance.is_background_review', boom)
+    monkeypatch.setattr(plugins, 'has_hook', lambda name: False)
+    monkeypatch.setattr(policy.hermes_config, 'load_config',
+                        lambda: {'skills': {'unattended_write_policy_required': is_required}})
+    decision = policy.evaluate({'action': 'patch', 'name': 'skill'})
+    assert decision['allowed'] is not is_required
+    if is_required:
+        assert decision['gate'] == {'disposition': 'gate_error', 'actor_unattended': True}

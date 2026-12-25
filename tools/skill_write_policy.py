@@ -13,7 +13,11 @@ _checked = ContextVar('skill_policy_checked', default=False)
 
 
 def unattended():
-    return provenance.is_unattended_review() or ledger.derive_actor() == 'curator'
+    """An origin that cannot be read counts as unattended, as the background security scan treats it."""
+    try:
+        return provenance.is_unattended_review() or ledger.derive_actor() == 'curator'
+    except Exception:  # health: allow BLE001 -- fail-safe: the stricter answer when the lookup fails
+        return True
 
 
 def required():
