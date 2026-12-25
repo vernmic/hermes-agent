@@ -21,18 +21,51 @@ def transaction(cfg):
     return skill_file_lock(Path(str(trigger.outbox_path(cfg)) + '.lock'))
 
 
+def _is_event(event):
+    """What a review comment reads from a row or one of its attempts."""
+    return isinstance(event, dict) and isinstance(event.get('payload') or {}, dict)
+
+
+def _deliverable(row):
+    """The row holds what either card route reads; every record this module queues does."""
+    payload = row.get('payload')
+    if not isinstance(payload, dict) or not isinstance(payload.get('session_id') or '', str):
+        return False
+    if any(not isinstance(payload.get(key), str) for key in ('skill_id', 'action', 'before_digest', 'after_digest')):
+        return False
+    try:
+        trigger._iso_to_epoch(row.get('ts'))
+    except (ValueError, OverflowError, OSError):
+        return False
+    return True
+
+
+def _is_usable(row):
+    """A row every consumer can handle. Reviewers add rows with statuses of their own (``recorded``) and leave
+    parts out, so only a pending row must be complete."""
+    if not _is_event(row) or not isinstance(row.get('task_id') or '', str):
+        return False
+    if any(not isinstance(row.get(key), str) or not row[key].strip() for key in ('dedup_key', 'status')):
+        return False
+    attempts = row.get('attempts', [])
+    if not isinstance(attempts, list) or not all(_is_event(attempt) for attempt in attempts):
+        return False
+    return row['status'] != 'pending' or _deliverable(row)
+
+
 def parse_outbox(raw):
-    """``(rows, damaged line count)`` for the bytes of an outbox. A usable row is an object with a
-    dedup_key and a status; anything else is damage (a torn copy, another file's bytes)."""
+    """``(rows, damaged line count)`` for the bytes of an outbox. A line no consumer can handle is damage
+    (a torn copy, another file's bytes), also when it is valid JSON."""
     rows, damaged = [], 0
     for line in raw.removeprefix(b'\xef\xbb\xbf').split(b'\n'):
         if not line.strip():
             continue
         try:
             row = json.loads(line.decode('utf-8'))
-        except ValueError:
+            json.dumps(row, ensure_ascii=False).encode('utf-8')  # an escaped lone surrogate reads but cannot be written
+        except (ValueError, RecursionError):
             row = None
-        if isinstance(row, dict) and row.get('dedup_key') and row.get('status'):
+        if _is_usable(row):
             rows.append(row)
         else:
             damaged += 1
@@ -52,8 +85,8 @@ def read_checked(cfg):
         atomic_write_bytes(kept, raw)
         if not trigger._write_outbox(rows, cfg):
             raise OSError(f'outbox {path} is damaged and could not be rewritten')
-        logger.warning('Skill review outbox had %d damaged line(s); kept the file as %s and went on with %d row(s)',
-                       damaged, kept, len(rows))
+        logger.warning('Skill review outbox had %d damaged line(s); kept the file as %s and went on with %d row(s). '
+                       'Check it for reviews that were still pending', damaged, kept, len(rows))
     return rows
 
 
@@ -105,23 +138,28 @@ def _recurrence_epoch(record, prior, cfg):
                 pass
 
 
+def _add_attempt(prior, record):
+    """Keep *record* as evidence on *prior*; a fresh pending capture queues the row again."""
+    prior.setdefault('attempts', []).append({k: v for k, v in record.items() if k != 'attempts'})
+    if record.get('status') == 'pending':
+        if not _deliverable(prior):  # a finished row may lack parts that delivery needs
+            prior.update(payload=record['payload'], ts=record['ts'])
+        prior['status'] = 'pending'
+
+
 def _merge_record(record, rows, cfg):
     """Exactly one outbox row per dedup_key (spec 5.2/5.4). A matching row is
     updated in place -- retries land in its attempts list -- and only a genuine
     recurrence appends, under an epoch-salted key, so no dedup_key ever appears
     twice unsalted."""
     key = record['dedup_key']
-    for index, prior in enumerate(rows):
+    for prior in rows:
         if prior.get('dedup_key') != key:
             continue
         if prior.get('status') == 'failed':
             # A failed row keeps its evidence and re-pends so drain retries it;
             # appending a duplicate key here would strand both rows.
-            prior.setdefault('attempts', []).append(
-                {k: v for k, v in record.items() if k != 'attempts'})
-            if record.get('status') == 'pending':
-                prior['status'] = 'pending'
-            rows[index] = prior
+            _add_attempt(prior, record)
             return
         if prior.get('status') not in ('pending', 'dry-run'):
             epoch = _recurrence_epoch(record, prior, cfg)
@@ -129,11 +167,7 @@ def _merge_record(record, rows, cfg):
                 # Retry of a carded change: merge the evidence here, then
                 # re-pend so drain's dedupe path annotates the existing card
                 # (spec 5.3 match branch) instead of us appending a duplicate.
-                prior.setdefault('attempts', []).append(
-                    {k: v for k, v in record.items() if k != 'attempts'})
-                if record.get('status') == 'pending':
-                    prior['status'] = 'pending'
-                rows[index] = prior
+                _add_attempt(prior, record)
                 return
             # Genuine recurrence: re-fire under the epoch salt and rescan the
             # whole file, since the salted row may sit anywhere in it.
@@ -141,12 +175,9 @@ def _merge_record(record, rows, cfg):
             return _merge_record(record, rows, cfg)
         # Keep the originating session and full first event stable. Retries
         # are additional evidence, including retries from worker sessions.
-        prior.setdefault('attempts', []).append({k: v for k, v in record.items() if k != 'attempts'})
-        if prior['status'] == 'dry-run' and record['status'] == 'pending':
-            # A fresh capture after arming promotes this logical change.
-            # Existing shadow records are never bulk-promoted on activation.
-            prior['status'] = 'pending'
-        rows[index] = prior
+        # A fresh capture after arming promotes a dry-run row; existing shadow
+        # records are never bulk-promoted on activation.
+        _add_attempt(prior, record)
         return
     rows.append(record)
 

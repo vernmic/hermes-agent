@@ -20,6 +20,7 @@ Design rules enforced here (spec section 6):
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import logging
@@ -306,18 +307,22 @@ def _now_iso() -> str:
 
 
 def _read_outbox(cfg: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+    return _scan_outbox(cfg)[0]
+
+
+def _scan_outbox(cfg: Optional[dict[str, Any]] = None) -> tuple[list[dict[str, Any]], int]:
     path = outbox_path(cfg)
     try:
         raw = path.read_bytes()
     except FileNotFoundError:
-        return []
+        return [], 0
     except OSError as exc:
         logger.warning("skill_review_trigger: outbox unreadable (%s)", exc)
-        return []
+        return [], 0
     rows, damaged = delivery.parse_outbox(raw)
     if damaged:
         logger.warning("skill_review_trigger: skipping %d malformed outbox line(s)", damaged)
-    return rows
+    return rows, damaged
 
 
 def _write_outbox(records: list[dict[str, Any]], cfg: Optional[dict[str, Any]] = None) -> bool:
@@ -343,8 +348,13 @@ def _outbox_upsert(record: dict[str, Any], cfg: Optional[dict[str, Any]] = None)
 
 
 def outbox_status(cfg: Optional[dict[str, Any]] = None) -> dict[str, int]:
-    rows = _read_outbox(cfg)
+    """Rows per status. ``damaged`` (lines still in the file) and ``set_aside`` (kept damaged files) appear while
+    a person should check them for reviews that never got a card. Reads only."""
+    rows, damaged = _scan_outbox(cfg)
     counts = {"pending": 0, "done": 0, "failed": 0}
+    path = outbox_path(cfg)
+    kept = sum(1 for _ in path.parent.glob(glob.escape(path.name) + ".damaged-*"))
+    counts.update({name: n for name, n in (("damaged", damaged), ("set_aside", kept)) if n})
     for row in rows:
         counts[row.get("status", "pending")] = counts.get(row.get("status", "pending"), 0) + 1
     return counts
