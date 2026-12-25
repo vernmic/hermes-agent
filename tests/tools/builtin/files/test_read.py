@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import unicodedata
 from pathlib import Path
 from unittest.mock import patch
@@ -596,3 +597,97 @@ def test_read_file_on_fifo_errors_without_blocking(tmp_path, monkeypatch):
     os.mkfifo(fifo)
     res = _j(read_file_tool(str(fifo), task_id="tfifo"))
     assert res.get("success") is False and "block" in res.get("note", "").lower()
+
+
+# --- A probe answer the backend lost is not an answer of zero ---------------------------------
+
+_READ_PROBE_MARK = "__HERMES_RF_"
+
+
+class _LossyShell:
+    """Backend whose replies are scripted per probe: the six-segment compound reply, then the
+    one-question-per-call probes. ``None`` in ``compound`` drops the whole reply."""
+
+    cwd = "/work"
+
+    def __init__(self, compound, size="", page="", lines="", tail="1"):
+        self.compound, self.size, self.page, self.lines, self.tail = compound, size, page, lines, tail
+        self.commands = []
+
+    def execute(self, command, **_kwargs):
+        self.commands.append(command)
+        if _READ_PROBE_MARK in command:
+            if self.compound is None:
+                return {"output": "", "returncode": 1}
+            separator = re.search(_READ_PROBE_MARK + r"[0-9a-f]+__", command).group() + "\n"
+            return {"output": separator.join(self.compound), "returncode": 0}
+        if "head -c 1000" in command:
+            return {"output": "YWxwaGE=\n" if "base64" in command else "alpha\n", "returncode": 0}
+        if command.startswith("sed -n"):
+            return {"output": self.page, "returncode": 0}
+        if command.startswith("tail -c 1"):
+            return {"output": self.tail + "\n", "returncode": 0}
+        if command.startswith("wc -l"):
+            return {"output": self.lines, "returncode": 0}
+        return {"output": self.size, "returncode": 0}
+
+
+_SAMPLE = "YWxwaGE=\n"
+
+
+def _lossy_read(shell, **page):
+    return ShellFileOperations(shell, cwd="/work").read_file("/work/notes.txt", **page)
+
+
+@pytest.mark.parametrize("compound", [
+    ["", _SAMPLE, "alpha\nbeta\n", "2\n", "1\n", "0 0\n"],
+    ["11\n", _SAMPLE, "alpha\nbeta\n", "", "1\n", "0 0\n"],
+    ["fork: Resource temporarily unavailable\n", _SAMPLE, "", "", "1\n", "0 0\n"],
+], ids=["size", "line-count", "size-page-and-count"])
+def test_a_probe_answer_lost_once_is_asked_again(compound):
+    shell = _LossyShell(compound, size="11\n", page="alpha\nbeta\n", lines="2\n")
+    result = _lossy_read(shell)
+    assert result.error is None and result.content == "1|alpha\n2|beta"
+    assert (result.file_size, result.total_lines) == (11, 2)
+
+
+def test_a_size_lost_twice_still_returns_the_content_without_a_made_up_size():
+    shell = _LossyShell(["", _SAMPLE, "alpha\n", "1\n", "1\n", "0 0\n"], page="alpha\n", lines="1\n")
+    result = _lossy_read(shell)
+    assert result.error is None and result.content == "1|alpha"
+    assert result.file_size is None and "file_size" not in result.to_dict()
+
+
+@pytest.mark.parametrize("answers", [
+    {"size": "", "page": "", "lines": ""},
+    {"size": "", "page": "", "lines": "0\n"},
+    {"size": "11\n", "page": "", "lines": "2\n"},
+    {"size": "11\n", "page": "alpha\nbeta\n", "lines": ""},
+], ids=["everything", "size-and-page", "page", "line-count"])
+def test_an_incomplete_reply_is_an_error_and_never_an_empty_file(answers):
+    result = _lossy_read(_LossyShell(None, **answers))
+    assert result.error and "does not mean the file is empty" in result.error
+    assert result.hint is None and result.content == "" and not result.not_found
+
+
+def test_a_lost_page_in_the_one_round_trip_reply_is_an_error():
+    shell = _LossyShell(["11\n", _SAMPLE, "", "2\n", "1\n", "0 0\n"])
+    result = _lossy_read(shell)
+    assert len(shell.commands) == 1
+    assert result.error and "requested lines were lost" in result.error
+
+
+@pytest.mark.parametrize("compound", [["0\n", "", "", "0\n", "0\n", "0 0\n"], None], ids=["compound", "sequential"])
+def test_an_empty_file_is_still_reported_as_empty(compound):
+    result = _lossy_read(_LossyShell(compound, size="0\n", page="", lines="0\n", tail="0"))
+    assert result.error is None and result.content == "" and "File is empty" in result.hint
+
+
+def test_an_offset_past_one_unterminated_line_is_past_the_end_not_a_lost_page():
+    shell = _LossyShell(None, size="5\n", page="", lines="0\n", tail="0")
+    result = _lossy_read(shell, offset=9)
+    assert result.error is None and "beyond the end" in result.hint and "1 lines" in result.hint
+
+
+def test_a_binary_file_with_a_lost_size_does_not_claim_zero_bytes():
+    assert "size unknown" in describe_binary_file(b"\x89PNG\r\n\x1a\n", None)
