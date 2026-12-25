@@ -56,7 +56,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("tools.skill_write_policy.required", lambda: False)
     monkeypatch.setattr(smt, "_apply_skill_write_gate", lambda *a, **k: None)
     monkeypatch.setattr(smt, "_background_review_preflight", lambda *a, **k: None)
-    monkeypatch.setattr(smt, "_record_success", lambda *a, **k: None)
+    monkeypatch.setattr(smt, "_record_success", lambda *a, **k: (lambda: None))
     monkeypatch.setattr("hermes_cli.plugins.has_hook", lambda n: n == "pre_skill_write")
     with _skill_dir(root):
         yield root
