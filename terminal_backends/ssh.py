@@ -102,6 +102,9 @@ def _open_control_dir() -> tuple[Path, bool]:
     return Path(tempfile.mkdtemp(prefix="hssh-", dir=min(roots, key=len))), True
 
 
+_MSYS_UNAME_PREFIXES = ("MINGW", "MSYS", "CYGWIN")
+
+
 _CONTROL_SOCKET_LOCK = threading.Lock()
 _CONTROL_SOCKET_REFS: dict[str, int] = {}
 
@@ -219,10 +222,15 @@ class SSHEnvironment(BaseEnvironment):
         flags = [port_flag, str(self.port)] if self.port != 22 else []
         return flags + (["-o", "IdentitiesOnly=yes", "-i", self.key_path] if self.key_path else [])
 
-    def _build_ssh_command(self, extra_args: list | None = None, send_env: Iterable[str] = ()) -> list:
+    def _build_ssh_command(self, extra_args: list | None = None, send_env: Iterable[str] = (), *,
+                           own_connection: bool = False) -> list:
+        """``own_connection`` skips the shared ControlMaster. A Win32-OpenSSH server can lose the end of input
+        of a session on a shared connection: the data arrives but its reader waits forever."""
         send_env = tuple(sorted(send_env))
         cmd = ["ssh"]
-        if _SSH_MULTIPLEX:
+        if _SSH_MULTIPLEX and own_connection:
+            cmd.extend(["-o", "ControlPath=none"])
+        elif _SSH_MULTIPLEX:
             cmd.extend(["-o", f"ControlPath={self._control_socket_for(send_env)}",
                         "-o", "ControlMaster=auto", "-o", "ControlPersist=300"])
         cmd.extend(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"])
@@ -263,13 +271,21 @@ class SSHEnvironment(BaseEnvironment):
                             "the connection is re-established automatically."))
 
     def _detect_remote_home(self) -> str:
-        """Detect the remote user's home directory."""
+        """Detect the remote user's home directory. The same round trip reports ``uname -s`` so a
+        Windows (MSYS/Git Bash) remote is recognised without an extra SSH call."""
         with contextlib.suppress(Exception):
-            result = self._run_ssh("echo $HOME", timeout=10)
-            if result.returncode == 0 and result.stdout.strip():
-                logger.debug("SSH: remote home = %s", result.stdout.strip())
+            result = self._run_ssh("echo $HOME; uname -s 2>/dev/null || :", timeout=10)
+            lines = result.stdout.splitlines()
+            home = lines[0].strip() if lines else ""
+            if result.returncode == 0 and home:
+                if len(lines) > 1:
+                    self._remote_msys = lines[1].strip().upper().startswith(_MSYS_UNAME_PREFIXES)
+                    if self._remote_msys:
+                        logger.info("SSH: %s runs MSYS (Git Bash); bulk uploads extract with the native "
+                                    "Windows tar", self.host)
+                logger.debug("SSH: remote home = %s", home)
                 self._remote_home_detected = True
-                return result.stdout.strip()
+                return home
         if self.user == "root":
             return "/root"
         return f"/home/{self.user}" if self.user else "~"
@@ -288,6 +304,26 @@ class SSHEnvironment(BaseEnvironment):
         result = run_capture(scp_cmd, timeout=30)
         if result.returncode != 0:
             raise _sync_error(f"scp failed: {result.stderr.strip()}", f"File sync to {self._target}")
+
+    def _remote_is_msys(self) -> bool:
+        """True when the connect-time probe saw an MSYS/Git Bash remote (``uname -s`` = MINGW*/MSYS*/
+        CYGWIN*). No SSH call of its own: a failed or skipped probe counts as not MSYS."""
+        return bool(getattr(self, "_remote_msys", False))
+
+    def _remote_extract_command(self, base: str) -> str:
+        """Remote side of the bulk-upload tar pipe."""
+        # --no-overwrite-dir keeps tar from stamping the staging dir's mode onto
+        # existing dirs (e.g. /home/<user>); a umask-002 0775 home breaks sshd StrictModes.
+        posix = f"tar xf - --no-overwrite-dir -C {shlex.quote(base)}"
+        if not self._remote_is_msys():
+            return posix
+        # MSYS programs (Git Bash tar, cat, dd) intermittently fail reading a Win32-OpenSSH stdin
+        # pipe ("Cannot read: Bad address") and are then left spinning a CPU core after the
+        # connection is gone; the built-in Windows bsdtar reads the pipe reliably and exits when it
+        # closes. Hosts without it (pre-1803 Windows) keep the MSYS tar. Sync-back is unaffected:
+        # MSYS tar writing to stdout streams correctly. --no-overwrite-dir has no Windows meaning.
+        return (f't="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"; if [ -x "$t" ]; then '
+                f'"$t" -xf - -C "$(cygpath -w {shlex.quote(base)})"; else {posix}; fi')
 
     def _ssh_bulk_upload(self, files: list[tuple[str, str]]) -> None:
         """Upload many files in one tar-over-SSH stream: local ``tar c`` piped through one SSH
@@ -320,9 +356,8 @@ class SSHEnvironment(BaseEnvironment):
                         raise
                     shutil.copy2(host_path, staged)
 
-            # --no-overwrite-dir keeps tar from stamping the staging dir's mode onto
-            # existing dirs (e.g. /home/<user>); a umask-002 0775 home breaks sshd StrictModes.
-            ssh_cmd = self._build_ssh_command() + [f"tar xf - --no-overwrite-dir -C {shlex.quote(base)}"]
+            ssh_cmd = self._build_ssh_command(own_connection=self._remote_is_msys())
+            ssh_cmd.append(self._remote_extract_command(base))
             tar_proc = subprocess.Popen(["tar", "-chf", "-", "-C", staging, "."], stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
