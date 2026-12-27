@@ -1276,7 +1276,13 @@ def test_oversized_cron_output_is_delivered_as_one_whole_email():
         adapter = EmailAdapter(PlatformConfig(enabled=True))
     sent = []
     smtp = MagicMock()
-    smtp.send_message.side_effect = lambda msg: sent.append(msg.get_payload()[0].get_payload(decode=True).decode())
+    def _sent_text(msg):
+        part = msg.get_payload()[0]
+        if part.get_content_subtype() == "alternative":
+            part = part.get_payload()[0]
+        return part.get_payload(decode=True).decode()
+
+    smtp.send_message.side_effect = lambda msg: sent.append(_sent_text(msg))
     adapter._connect_smtp = lambda: smtp
     content = "\n\n".join(f"line {i} " + "x" * 200 for i in range(60))
     payload = DeliveryRouter(GatewayConfig())._cap_oversized_output(adapter, content, "job")
