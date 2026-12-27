@@ -1263,6 +1263,17 @@ def _previous_user_message_text(conversation_history: Optional[list[Any]]) -> st
     return ""
 
 
+def _structured_recall_enabled() -> bool:
+    """True only when this profile set ``memory.structured_recall`` to true."""
+    try:
+        from hermes_cli.config import load_config
+
+        memory = load_config().get("memory") or {}
+    except Exception:  # health: allow BLE001 -- a bad config file stays on legacy recall
+        return False
+    return isinstance(memory, dict) and memory.get("structured_recall") is True
+
+
 def _memory_turn_start_and_prefetch(
     agent: Any, original_user_message: Any, turn_author: Optional[dict[str, Any]], previous_message: str,
 ) -> str:
@@ -1757,8 +1768,14 @@ def build_turn_context(
 
     _bind_interrupt_scope(agent, ra)
     # A vetoed prompt never leaves the host: no external-memory prefetch, no titling call.
-    ext_prefetch_cache = "" if plugin_block_message else _memory_turn_start_and_prefetch(
-        agent, original_user_message, turn_author, previous_user_message)
+    # memory.structured_recall false keeps that prefetch call. True runs the
+    # pre_memory_recall selector; its context joins the current user message only.
+    from agent.turn_recall import recall_for_turn
+
+    ext_prefetch_cache, plugin_user_context = recall_for_turn(
+        agent, messages, original_user_message, turn_author, previous_user_message,
+        plugin_block_message, plugin_user_context, turn_id,
+    )
 
     # Title the session now: titling depends only on the user's ask (before any injected
     # context lands on list content), so it runs concurrently with the turn. Daemon thread,

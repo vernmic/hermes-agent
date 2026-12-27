@@ -122,6 +122,12 @@ VALID_HOOKS: set[str] = {
     # on_steer_drained: the running turn appended pending /steer text as a user row (stage
     # "before_request" or "after_tools"). Kwargs: session_id, turn_id, platform, text, stage. Observer.
     "on_steer_drained",
+    # pre_memory_recall: optional selection at the current-turn recall boundary
+    # (agent/turn_selection.py). First returned dict with key "feed" wins.
+    # Selectors return a feed, a result callback and ephemeral context, never
+    # prompt edits. Zero hooks = stock recall. Fired only when
+    # memory.structured_recall is true.
+    "pre_memory_recall",
     # pre_verify: once per turn when the agent edited code and is about to verify/finish. Return
     # {"action": "continue", "message"} (or Claude-Code Stop {"decision": "block", "reason"}) to keep
     # going; anything else finishes. Bounded by agent.max_verify_nudges.

@@ -1,3 +1,5 @@
+# health: allow FILE_LINES -- single literal DEFAULT_CONFIG table; the added one-line keys
+# sit beside their neighbours, and the table cannot be split without churn
 """Default configuration data for Hermes Agent: DEFAULT_CONFIG and OPTIONAL_ENV_VARS.
 
 Pure-data leaf module — must not import from hermes_cli.config. Comments are the user-facing
@@ -1241,9 +1243,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "memory_enabled": True,
         "user_profile_enabled": True,
         "prefetch_spill_enabled": False,  # External recall opt-in to hooks.output_spill.
+        "structured_recall": True,  # Fork default: per-turn structured recall when a pre_memory_recall hook exists; false = legacy prefetch.
         # Approval gate for memory writes on BOTH foreground turns and the background review fork.
-        # true = foreground writes prompt inline; background writes are staged (/memory
-        # pending|approve <id>|reject <id>). To disable memory: memory_enabled.
+        # true = inline foreground prompt; background staged for /memory pending|approve <id>|reject <id>.
         "write_approval": False,
         "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
         "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
