@@ -775,6 +775,15 @@ byte for byte.
   the request already has the new prompt and does not rebuild again.
 - **Without the command** nothing changes: sessions keep replaying their
   stored prompt as before.
+- **Identity files, opt-in:** set `agent.identity_prompt_refresh: true` to
+  rebuild a continuing session once when `SOUL.md`, `memories/MEMORY.md` or
+  `memories/USER.md` change on disk. That uses the same one-time rebuild as
+  `refresh-prompts` (history and the tool list stay). MEMORY.md and USER.md are
+  also written by the memory tool mid-session, so with the flag on a memory
+  add/replace costs one rebuild, and one prefix-cache break, on the next turn;
+  SOUL.md normally changes out of band. In this fork the default is on;
+  set `agent.identity_prompt_refresh: false` to keep the stored prompt until
+  `/new` or `refresh-prompts`.
 
 ### Repair Stranded Gateway Sessions
 

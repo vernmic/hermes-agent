@@ -24,7 +24,9 @@ from agent.message_sanitization import _repair_tool_call_arguments, _sanitize_su
 from agent.model_metadata import MINIMUM_CONTEXT_LENGTH, _estimate_tools_tokens_rough
 from agent.process_bootstrap import _install_safe_stdio
 from agent.prompt_builder import RUNTIME_ENVIRONMENT_END, RUNTIME_ENVIRONMENT_HEADING
-from agent.prompt_refresh import rebuild_for_refresh, requested_epoch, stamp_prompt_epoch, stored_prompt_refresh_epoch
+from agent.prompt_refresh import (
+    capture_identity_digest, note_identity_digest, pending_prompt_rebuild,
+    persist_identity_digest, rebuild_for_refresh, requested_epoch, stamp_prompt_epoch)
 from agent.prompt_caching import (
     build_prompt_cache_plan,
     effective_cache_ttl,
@@ -809,6 +811,7 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
     Mutates ``agent._cached_system_prompt`` and persists a freshly-built prompt on first
     build. Row states ``missing``/``null``/``empty``/``present`` are logged and DB
     failures log at WARNING so silent prefix-cache misses show in ``agent.log``."""
+    agent._identity_adopted_digest = capture_identity_digest(agent)
     stored_prompt = None
     stored_state = "missing"
     session_row = None
@@ -869,17 +872,19 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
                 persist_tools=True,
             )
             stamp_prompt_epoch(agent, refresh_request)
+            persist_identity_digest(agent)
             return
-        refresh_epoch = stored_prompt_refresh_epoch(agent, session_row)
-        if refresh_epoch:
-            # `hermes sessions refresh-prompts` ran after this prompt was built. Pin tools[] first
-            # (the refresh is about instructions; the frozen tool array stays), then rebuild once.
+        pending = pending_prompt_rebuild(agent, session_row)
+        if pending:
+            # Operator refresh or identity files when enabled; pin tools[] first, then rebuild once.
             _restore_pinned_tools(agent, session_row)
-            rebuild_for_refresh(agent, system_message, conversation_history, refresh_epoch)
+            rebuild_for_refresh(
+                agent, system_message, conversation_history, pending[0], reason=pending[1])
             return
         # Continuing session — reuse the exact system prompt from the
         # previous turn so the Anthropic cache prefix matches.
         agent._cached_system_prompt = stored_prompt
+        note_identity_digest(agent, session_row)
         # The reused bytes may describe the surface this conversation STARTED on; correct that
         # at the tail of the request instead of rebuilding the prompt in front of it (#104414).
         announced_switch = stage_surface_switch_note(agent, stored_prompt, conversation_history)
@@ -966,6 +971,7 @@ def _restore_or_build_system_prompt(agent, system_message, conversation_history)
         persist_tools=True,
     )
     stamp_prompt_epoch(agent, refresh_epoch)
+    persist_identity_digest(agent)
 
 
 def _stored_prompt_matches_runtime(agent, prompt: str) -> bool:

@@ -15,6 +15,12 @@ from tests.agent.test_session_prompt_refresh import (
 from tests.fakes.fake_llm_provider import FakeLLMServer
 
 
+@pytest.fixture(autouse=True)
+def _operator_refresh_tests_disable_identity(monkeypatch):
+    """These tests isolate the operator refresh; identity refresh has its own suite."""
+    monkeypatch.setattr("agent.prompt_refresh.identity_prompt_refresh_enabled", lambda: False)
+
+
 @pytest.fixture
 def profile(monkeypatch, tmp_path):
     home = Path(os.environ["HERMES_HOME"])
