@@ -1274,25 +1274,6 @@ def _structured_recall_enabled() -> bool:
     return isinstance(memory, dict) and memory.get("structured_recall") is True
 
 
-def _recall_for_turn(
-    agent,
-    messages,
-    original_user_message,
-    turn_author,
-    previous_user_message,
-    plugin_block_message: str,
-    plugin_user_context: str,
-    turn_id: str,
-) -> tuple[str, str]:
-    """Legacy prefetch unless ``memory.structured_recall`` is on."""
-    from agent.turn_recall import recall_for_turn
-
-    return recall_for_turn(
-        agent, messages, original_user_message, turn_author, previous_user_message,
-        plugin_block_message, plugin_user_context, turn_id,
-    )
-
-
 def _memory_turn_start_and_prefetch(
     agent: Any, original_user_message: Any, turn_author: Optional[dict[str, Any]], previous_message: str,
 ) -> str:
@@ -1789,7 +1770,9 @@ def build_turn_context(
     # A vetoed prompt never leaves the host: no external-memory prefetch, no titling call.
     # memory.structured_recall false keeps that prefetch call. True runs the
     # pre_memory_recall selector; its context joins the current user message only.
-    ext_prefetch_cache, plugin_user_context = _recall_for_turn(
+    from agent.turn_recall import recall_for_turn
+
+    ext_prefetch_cache, plugin_user_context = recall_for_turn(
         agent, messages, original_user_message, turn_author, previous_user_message,
         plugin_block_message, plugin_user_context, turn_id,
     )
