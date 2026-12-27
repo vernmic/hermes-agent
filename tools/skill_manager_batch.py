@@ -2,11 +2,11 @@
 (``skill_manage``/``_find_skill``/``_skill_gate_bypass``) is reached lazily
 through ``tools.skill_manager_tool`` so that module owns it."""
 
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from contextvars import ContextVar
 from hermes_cli.skill_catalog import provenance
+from tools import skill_write_policy as _swp
 from tools.skill_usage import skill_file_lock
-
 import json
 import logging
 import os
@@ -352,19 +352,30 @@ def _rollback(snapshots, results, folders, claims):
 _ADVISORY_KEYS = ("lint_warnings", "lint_hint")
 
 
-def _skill_manage_batch(operations, default_name: str | None = None, task_id: str | None = None,
-                        session_id: str | None = None) -> str:
-    """Apply operations atomically: every touched skill is snapshotted first and any
-    failure rolls ALL of them back (batch-created skills are removed). ``delete`` is
-    only legal as the SOLE op (its recoverable-archive path doesn't compose with
-    rollback) and routes to the single-op handler. ``default_name`` is the legacy
-    top-level ``name`` fallback (staged replay)."""
-    from tools import skill_manager_tool as _smt
-    from tools.registry import tool_error
+def _batch_input_error(operations, tool_error):
+    """Shape check for the operations input; returns a tool_error string or None."""
     if not isinstance(operations, list) or not operations:
         return tool_error("operations must be a non-empty array.", success=False)
     if len(operations) > _BATCH_MAX_OPS:
         return tool_error(f"operations is capped at {_BATCH_MAX_OPS} ops per call.", success=False)
+    return None
+
+
+def _skill_manage_batch(operations, default_name: str | None = None, task_id: str | None = None,
+                        session_id: str | None = None, evidence=None) -> str:
+    """Apply operations atomically: every touched skill is snapshotted first and any
+    failure rolls ALL of them back (batch-created skills are removed). ``delete`` is
+    only legal as the SOLE op (its recoverable-archive path doesn't compose with
+    rollback) and routes to the single-op handler. ``default_name`` is the legacy
+    top-level ``name`` fallback (staged replay). ``evidence`` is the caller's structured
+    write evidence; the ONE pre_skill_write decision over the normalized ``operations[]``
+    is taken here under every target's mutation lock (its checked scope covers the per-op
+    replays)."""
+    from tools import skill_manager_tool as _smt
+    from tools.registry import tool_error
+    input_error = _batch_input_error(operations, tool_error)
+    if input_error is not None:
+        return input_error
     if any(isinstance(op, dict) and op.get("action") == "delete" for op in operations):
         if len(operations) != 1:
             return tool_error("delete must be the SOLE op in its call — it doesn't "
@@ -373,10 +384,17 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         if not nm:
             return tool_error("operations[0] (delete) needs a 'name'.", success=False)
         return _smt.skill_manage(action="delete", name=nm, task_id=task_id, session_id=session_id,
-                                 absorbed_into=operations[0].get("absorbed_into"))
+                                 absorbed_into=operations[0].get("absorbed_into"),
+                                 evidence=evidence)
     names, err = _validate_batch_ops(operations, default_name, tool_error, _smt)
     if err is not None:
         return err
+    # R2: resolve every op's effective skill name ONCE (the op's own name, else the call's
+    # top-level default) and use the SAME normalized operations for the policy proposal, the
+    # staged payload and the per-op replay -- an execution-visible identity must be
+    # judgment-visible (a gate's preview refuses a proposal with no skill identity).
+    operations = [dict(op, name=names[i]) if isinstance(op, dict) else op
+                  for i, op in enumerate(operations)]
     if not _smt._skill_gate_bypass.get():
         # Approval gate for the WHOLE batch as one pending write.
         def _staging(wa):
@@ -386,14 +404,22 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         staged = _smt._run_write_gate(_staging)
         if staged is not None:
             return staged
-    # Every target's lock is held from the snapshot through commit or rollback; the per-op
+    # Every target's lock is held from the judgment through commit or rollback; the per-op
     # skill_manage() calls re-enter them. Without the outer fence a concurrent writer landing
     # between the snapshot and a rollback would be silently reverted. The profile-wide catalog
     # lock is held only for the short provider checks (the ownership check here, each op's own
     # write, the rollback), never across snapshot copies or edits, so unrelated skills never
     # wait on this batch; a provider change to a target in between is detected at rollback.
+    # R1: the ONE pre_skill_write decision over the normalized operations[] runs under those
+    # locks, so the judged base is the base the per-op replay mutates.
     claims = {}
-    with _smt._skill_mutation_locks(names):
+    with ExitStack() as _scope_stack:
+        _scope_stack.enter_context(_smt._skill_mutation_locks(names))
+        _decision = _scope_stack.enter_context(
+            _swp.write_scope({"operations": operations, "evidence": evidence},
+                             session_id=session_id))
+        if not _decision.get("allowed", True):
+            return tool_error(_decision.get("reason", "Skill policy refused"), success=False)
         try:
             with skill_file_lock(provenance.lock_path()):
                 for i, name in enumerate(names):

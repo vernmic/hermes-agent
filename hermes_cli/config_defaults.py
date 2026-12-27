@@ -1408,6 +1408,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # review fork. true = ALWAYS stage (SKILL.md too large for an inline prompt): /skills
         # pending, /skills diff <id>, /skills approve|reject <id>.
         "write_approval": False,
+        # Unattended/curator writes need a pre_skill_write decision; no hook = fail closed.
+        "unattended_write_policy_required": False,
         # Audit ledger: every skill mutation appends to ~/.hermes/skills/.curator_ledger.jsonl with
         # before/after hashes (blobs under ~/.hermes/.curator_backups/blobs/); powers `hermes
         # curator ledger` / `rollback <entry-id>`. Never a gate — failures can't block.
@@ -1419,7 +1421,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "ledger_max_bytes": 5 * 1024 * 1024,
     },
 
-    # Curator — background maintenance of AGENT-CREATED skills (never hub-installed): marks
+    # Refused-proposal review queue (skill write policy): inert unless enabled; dry_run on.
+    "fallback_review": {"enabled": False, "dry_run": True},
+
+    # Curator - background maintenance of AGENT-CREATED skills (never hub-installed): marks
     # long-unused skills stale, archives (never deletes) obsolete ones, optionally consolidates
     # overlaps via a forked aux-model agent. Inactivity-triggered from session start, no cron
     # daemon. `hermes curator status` shows the last run.
