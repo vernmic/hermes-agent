@@ -216,6 +216,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # (kills the turn) and gateway_notify_interval. 0 = disable.
         # See #76354.
         "session_stall_timeout": 300,
+        "codex_initialize_timeout": 10,  # seconds; non-positive ignored, 10 used
         # Transcript-sanitiser heal escalation: after this many pre-send heal passes within a
         # 10-minute window, log one ERROR and queue a ONE-TIME out-of-band notice pointing at /debug
         # share or `hermes doctor` (status channel only; prompt cache untouched). 0 = no escalation
@@ -2637,7 +2638,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "_config_version": 61,  # Config schema version - bump this when adding new required fields
 }
-
 
 from hermes_cli.config_defaults_env import OptionalEnvVars, _base_url, _env, _msg, _prov, _setting, _skill, _tool
 
